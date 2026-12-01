@@ -1,0 +1,1543 @@
+"""Page 2 (Export Results) and Page 3 (Origin-Grade MSD Analysis) for PL Diffusion Analyzer v2.0."""
+
+from __future__ import annotations
+
+import csv
+import math
+from pathlib import Path
+from typing import Callable
+
+import numpy as np
+from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg as FigureCanvas
+from matplotlib.figure import Figure
+from PySide6.QtCore import QObject, Qt, QThread, Signal, Slot
+from PySide6.QtWidgets import (
+    QAbstractItemView,
+    QApplication,
+    QButtonGroup,
+    QColorDialog,
+    QDialog,
+    QFileDialog,
+    QFormLayout,
+    QFrame,
+    QGridLayout,
+    QHBoxLayout,
+    QHeaderView,
+    QMessageBox,
+    QScrollArea,
+    QSizePolicy,
+    QSplitter,
+    QTableWidgetItem,
+    QVBoxLayout,
+    QWidget,
+)
+from qfluentwidgets import (
+    BodyLabel,
+    CaptionLabel,
+    CheckBox,
+    ComboBox,
+    DoubleSpinBox,
+    LineEdit,
+    PrimaryPushButton,
+    PushButton,
+    SimpleCardWidget,
+    SpinBox,
+    StrongBodyLabel,
+    TableWidget,
+    TogglePushButton,
+    qconfig,
+)
+
+from .msd import (
+    INTERVAL_STYLES,
+    MODELS,
+    ORIGIN_PALETTES,
+    ORIGIN_SYMBOL_SETS,
+    LinearFitInterval,
+    MsdSeries,
+    fit_linear_interval,
+    fit_profiles,
+    read_profile_csv,
+    render_msd_axes,
+    sample_display_name,
+    style_for_series,
+)
+from .theme import card_qss, current_palette, primary_accent_qss, segment_button_qss
+
+
+def _symbol_glyph(marker: str, hollow: bool) -> str:
+    table = {
+        "s": "□" if hollow else "■",
+        "o": "○" if hollow else "●",
+        "^": "△" if hollow else "▲",
+        "v": "▽" if hollow else "▼",
+        "D": "◇" if hollow else "◆",
+        "p": "⬠" if hollow else "⬟",
+        "*": "☆" if hollow else "★",
+        "+": "+",
+        "x": "×",
+    }
+    return table.get(marker, "○" if hollow else "●")
+
+
+class ExportResultsPage(QWidget):
+    """Step 2: Inspect exported profile CSVs with presets + custom controls, then send to MSD."""
+
+    send_to_msd = Signal(list)
+    back_requested = Signal()
+    export_count_changed = Signal(int)
+
+    def __init__(self, chart_font: str = "Microsoft YaHei", parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self._chart_font = chart_font
+        self._csv_paths: list[Path] = []
+        self._cache: dict[Path, tuple[np.ndarray, np.ndarray, np.ndarray]] = {}
+        self._active_path: Path | None = None
+        self._cards: list[SimpleCardWidget] = []
+
+        root = QHBoxLayout(self)
+        root.setContentsMargins(0, 0, 0, 0)
+        splitter = QSplitter(Qt.Horizontal)
+        root.addWidget(splitter)
+
+        # Left card: CSV list
+        left_card, l_lay = self._make_card("本次生成的剖面 CSV 清单")
+        top_bar = QHBoxLayout()
+        self.import_csv_btn = PushButton("导入外部 CSV")
+        self.back_btn = PushButton("返回预览与导出")
+        self.send_msd_btn = PrimaryPushButton("送入 MSD 分析 (0)")
+        self.send_msd_btn.setEnabled(False)
+        top_bar.addWidget(self.import_csv_btn)
+        top_bar.addWidget(self.back_btn)
+        top_bar.addStretch(1)
+        top_bar.addWidget(self.send_msd_btn)
+        l_lay.addLayout(top_bar)
+
+        self.table = TableWidget()
+        self.table.setColumnCount(5)
+        self.table.setHorizontalHeaderLabels(["选中", "样品名称", "CSV 文件", "时间列", "空间点数"])
+        self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
+        self.table.setSelectionMode(QAbstractItemView.SingleSelection)
+        self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        hdr = self.table.horizontalHeader()
+        hdr.setSectionResizeMode(0, QHeaderView.ResizeToContents)
+        hdr.setSectionResizeMode(1, QHeaderView.ResizeToContents)
+        hdr.setSectionResizeMode(2, QHeaderView.Stretch)
+        hdr.setSectionResizeMode(3, QHeaderView.ResizeToContents)
+        hdr.setSectionResizeMode(4, QHeaderView.ResizeToContents)
+        l_lay.addWidget(self.table, 1)
+
+        bot = QHBoxLayout()
+        self.select_all_chk = CheckBox("全选")
+        self.select_all_chk.setChecked(True)
+        self.remove_btn = PushButton("移除选中")
+        self.summary_lbl = CaptionLabel("当前暂无导出 CSV。")
+        bot.addWidget(self.select_all_chk)
+        bot.addWidget(self.remove_btn)
+        bot.addStretch(1)
+        bot.addWidget(self.summary_lbl)
+        l_lay.addLayout(bot)
+        splitter.addWidget(left_card)
+
+        # Right column: Presets + Custom View + Matrix Preview
+        right_col = QWidget()
+        r_lay = QVBoxLayout(right_col)
+        r_lay.setContentsMargins(6, 0, 0, 0)
+        r_lay.setSpacing(10)
+
+        pv_card, pv_lay = self._make_card("多时刻剖面预览与自定义显示")
+        ctrl_frame = QFrame()
+        ctrl_frame.setObjectName("subPanel")
+        grid = QGridLayout(ctrl_frame)
+        grid.setContentsMargins(9, 8, 9, 8)
+        grid.setSpacing(6)
+
+        self.preset_combo = ComboBox()
+        self.preset_combo.addItems([
+            "标准全程 (0, 0.5, 1.5, 3.0, 4.5 ns)",
+            "早期快扩散 (0, 0.1, 0.25, 0.5, 1.0 ns)",
+            "含峰前基线 (-0.2, 0, 0.5, 2.0, 4.0 ns)",
+            "自定义时刻序列",
+        ])
+        self.ymode_combo = ComboBox()
+        self.ymode_combo.addItems(["归一化峰高 (0–1)", "原始光子计数 (cts)", "对数强度 (Log10)"])
+        self.times_edit = LineEdit()
+        self.times_edit.setText("0, 0.5, 1.5, 3.0, 4.5")
+        self.xmin_edit = LineEdit()
+        self.xmin_edit.setPlaceholderText("起始 µm")
+        self.xmin_edit.setFixedWidth(72)
+        self.xmax_edit = LineEdit()
+        self.xmax_edit.setPlaceholderText("结束 µm")
+        self.xmax_edit.setFixedWidth(72)
+        self.apply_btn = PrimaryPushButton("应用显示")
+
+        grid.addWidget(CaptionLabel("时刻预设"), 0, 0)
+        grid.addWidget(self.preset_combo, 0, 1)
+        grid.addWidget(CaptionLabel("纵轴方式"), 0, 2)
+        grid.addWidget(self.ymode_combo, 0, 3)
+        grid.addWidget(CaptionLabel("显示时刻"), 1, 0)
+        grid.addWidget(self.times_edit, 1, 1)
+        rng_row = QHBoxLayout()
+        rng_row.setContentsMargins(0, 0, 0, 0)
+        rng_row.setSpacing(4)
+        rng_row.addWidget(self.xmin_edit)
+        rng_row.addWidget(self.xmax_edit)
+        rng_row.addWidget(self.apply_btn)
+        grid.addWidget(CaptionLabel("空间范围"), 1, 2)
+        grid.addLayout(rng_row, 1, 3)
+        pv_lay.addWidget(ctrl_frame)
+
+        self.figure = Figure(figsize=(5.6, 3.0), constrained_layout=True)
+        self.canvas = FigureCanvas(self.figure)
+        self.canvas.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+        self.canvas.setMinimumHeight(230)
+        pv_lay.addWidget(self.canvas, 1)
+        r_lay.addWidget(pv_card, 3)
+
+        mat_card, mat_lay = self._make_card("CSV 数值抽样预览")
+        mat_ctrl = QHBoxLayout()
+        mat_ctrl.addWidget(CaptionLabel("起始行"))
+        self.row_start_spin = SpinBox()
+        self.row_start_spin.setRange(0, 2000)
+        self.row_start_spin.setValue(0)
+        mat_ctrl.addWidget(self.row_start_spin)
+        mat_ctrl.addWidget(CaptionLabel("显示行数"))
+        self.row_count_spin = SpinBox()
+        self.row_count_spin.setRange(5, 100)
+        self.row_count_spin.setValue(14)
+        mat_ctrl.addWidget(self.row_count_spin)
+        mat_ctrl.addStretch(1)
+        mat_lay.addLayout(mat_ctrl)
+
+        self.matrix_table = TableWidget()
+        self.matrix_table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        mat_lay.addWidget(self.matrix_table, 1)
+        r_lay.addWidget(mat_card, 2)
+
+        splitter.addWidget(right_col)
+        splitter.setSizes([660, 620])
+
+        self.import_csv_btn.clicked.connect(self._import_external)
+        self.back_btn.clicked.connect(self.back_requested.emit)
+        self.send_msd_btn.clicked.connect(self._emit_selected)
+        self.select_all_chk.stateChanged.connect(self._toggle_all)
+        self.remove_btn.clicked.connect(self._remove_selected)
+        self.table.itemSelectionChanged.connect(self._on_sel_changed)
+        self.table.itemChanged.connect(self._update_summary)
+        self.preset_combo.currentIndexChanged.connect(self._on_preset_changed)
+        self.ymode_combo.currentIndexChanged.connect(self._redraw)
+        self.apply_btn.clicked.connect(self._redraw)
+        self.row_start_spin.valueChanged.connect(lambda _: self._redraw())
+        self.row_count_spin.valueChanged.connect(lambda _: self._redraw())
+
+        self.refresh_theme()
+        self._redraw()
+
+    def _make_card(self, title: str) -> tuple[SimpleCardWidget, QVBoxLayout]:
+        card = SimpleCardWidget()
+        self._cards.append(card)
+        lay = QVBoxLayout(card)
+        lay.setContentsMargins(13, 11, 13, 12)
+        lay.setSpacing(8)
+        lbl = StrongBodyLabel(title)
+        lbl.setStyleSheet("font-size: 14px; font-weight: 700;")
+        lay.addWidget(lbl)
+        return card, lay
+
+    def refresh_theme(self) -> None:
+        pal = current_palette(qconfig.theme)
+        for c in self._cards:
+            c.setStyleSheet(card_qss(pal))
+        p_css = primary_accent_qss()
+        self.send_msd_btn.setStyleSheet(p_css)
+        self.apply_btn.setStyleSheet(p_css)
+        self._redraw()
+
+    def set_exported_files(self, paths: list[Path], *, append: bool = False) -> None:
+        if not append:
+            self._csv_paths = []
+            self._cache.clear()
+        existing = {p.resolve() for p in self._csv_paths}
+        for p in paths:
+            rp = Path(p).resolve()
+            if rp.is_file() and rp not in existing:
+                self._csv_paths.append(rp)
+                existing.add(rp)
+        self._rebuild_table()
+
+    def add_csv_files(self, paths: list[Path]) -> None:
+        self.set_exported_files(paths, append=True)
+
+    def checked_files(self) -> list[Path]:
+        out: list[Path] = []
+        for r in range(self.table.rowCount()):
+            chk = self.table.item(r, 0)
+            fitem = self.table.item(r, 2)
+            if chk is not None and fitem is not None and chk.checkState() == Qt.Checked:
+                out.append(Path(fitem.data(Qt.UserRole)))
+        return out
+
+    def _import_external(self) -> None:
+        files, _ = QFileDialog.getOpenFileNames(
+            self, "导入剖面 CSV", str(Path.cwd()), "CSV 文件 (*.csv);;所有文件 (*)"
+        )
+        if files:
+            self.set_exported_files([Path(f) for f in files], append=True)
+
+    def _load(self, p: Path) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        if p not in self._cache:
+            self._cache[p] = read_profile_csv(p)
+        return self._cache[p]
+
+    def _rebuild_table(self) -> None:
+        self.table.blockSignals(True)
+        self.table.setRowCount(0)
+        for p in self._csv_paths:
+            r = self.table.rowCount()
+            self.table.insertRow(r)
+            nt, nx = "-", "-"
+            try:
+                x, times, _ = self._load(p)
+                nt, nx = str(len(times)), str(len(x))
+            except Exception:
+                pass
+            chk = QTableWidgetItem("")
+            chk.setFlags(chk.flags() | Qt.ItemIsUserCheckable)
+            chk.setCheckState(Qt.Checked)
+            fitem = QTableWidgetItem(p.name)
+            fitem.setData(Qt.UserRole, str(p))
+            fitem.setToolTip(str(p))
+            self.table.setItem(r, 0, chk)
+            self.table.setItem(r, 1, QTableWidgetItem(sample_display_name(p)))
+            self.table.setItem(r, 2, fitem)
+            self.table.setItem(r, 3, QTableWidgetItem(nt))
+            self.table.setItem(r, 4, QTableWidgetItem(nx))
+        self.table.blockSignals(False)
+        if self._csv_paths:
+            self.table.selectRow(0)
+            self._active_path = self._csv_paths[0]
+        else:
+            self._active_path = None
+        self.export_count_changed.emit(len(self._csv_paths))
+        self._update_summary()
+        self._redraw()
+
+    def _toggle_all(self, st: int) -> None:
+        val = Qt.Checked if st == Qt.Checked.value else Qt.Unchecked
+        self.table.blockSignals(True)
+        for r in range(self.table.rowCount()):
+            it = self.table.item(r, 0)
+            if it is not None:
+                it.setCheckState(val)
+        self.table.blockSignals(False)
+        self._update_summary()
+
+    def _remove_selected(self) -> None:
+        rows = sorted({idx.row() for idx in self.table.selectionModel().selectedRows()}, reverse=True)
+        for r in rows:
+            it = self.table.item(r, 2)
+            if it is not None:
+                p = Path(it.data(Qt.UserRole))
+                self._csv_paths = [x for x in self._csv_paths if x != p]
+                self._cache.pop(p, None)
+        self._rebuild_table()
+
+    def _update_summary(self) -> None:
+        chosen = self.checked_files()
+        self.summary_lbl.setText(f"已选 {len(chosen)} / {len(self._csv_paths)} 份剖面 CSV")
+        self.send_msd_btn.setText(f"送入 MSD 分析 ({len(chosen)})")
+        self.send_msd_btn.setEnabled(len(chosen) > 0)
+
+    def _emit_selected(self) -> None:
+        chosen = self.checked_files()
+        if chosen:
+            self.send_to_msd.emit(chosen)
+
+    def _on_sel_changed(self) -> None:
+        rows = self.table.selectionModel().selectedRows()
+        if not rows:
+            return
+        it = self.table.item(rows[0].row(), 2)
+        if it is not None:
+            self._active_path = Path(it.data(Qt.UserRole))
+            self._redraw()
+
+    def _on_preset_changed(self, idx: int) -> None:
+        presets = [
+            "0, 0.5, 1.5, 3.0, 4.5",
+            "0, 0.1, 0.25, 0.5, 1.0",
+            "-0.2, 0, 0.5, 2.0, 4.0",
+        ]
+        if 0 <= idx < len(presets):
+            self.times_edit.setText(presets[idx])
+            self._redraw()
+
+    def _parse_times(self) -> list[float]:
+        out: list[float] = []
+        for tok in self.times_edit.text().replace("，", ",").split(","):
+            s = tok.strip()
+            if not s:
+                continue
+            try:
+                v = float(s)
+                if math.isfinite(v):
+                    out.append(v)
+            except ValueError:
+                pass
+        return out or [0.0, 0.5, 1.5, 3.0]
+
+    def _redraw(self) -> None:
+        pal = current_palette(qconfig.theme)
+        self.figure.clear()
+        self.figure.patch.set_alpha(0)
+        ax = self.figure.add_subplot(111)
+        ax.set_facecolor("none")
+
+        if self._active_path is None or not self._active_path.exists():
+            ax.set_title("请选择或导入剖面 CSV 以核查多时刻演化", fontfamily=self._chart_font, color=pal.caption, fontsize=10.5)
+            ax.set_xticks([])
+            ax.set_yticks([])
+            for sp in ax.spines.values():
+                sp.set_color(pal.canvas_grid)
+            self.canvas.draw_idle()
+            self.matrix_table.setRowCount(0)
+            return
+
+        try:
+            x, times, profiles = self._load(self._active_path)
+        except Exception as exc:
+            ax.set_title(f"CSV 解析失败：{exc}", fontfamily=self._chart_font, color=pal.canvas_fg)
+            self.canvas.draw_idle()
+            return
+
+        req = self._parse_times()
+        ymode = self.ymode_combo.currentIndex()
+        colors = ORIGIN_PALETTES["origin_npg"][1]
+        cols: list[int] = []
+        for idx, tt in enumerate(req[:8]):
+            ci = int(np.argmin(np.abs(times - tt)))
+            if ci in cols:
+                continue
+            cols.append(ci)
+            y = np.asarray(profiles[:, ci], dtype=float)
+            if ymode == 0:
+                pk = float(np.nanmax(y)) if np.isfinite(y).any() else 1.0
+                yp = y / pk if pk > 0 else y
+            elif ymode == 2:
+                yp = np.log10(np.clip(y, 1.0, None))
+            else:
+                yp = y
+            ax.plot(x, yp, color=colors[idx % len(colors)], linewidth=1.7, label=f"{times[ci]:g} ns")
+
+        try:
+            if self.xmin_edit.text().strip():
+                ax.set_xlim(left=float(self.xmin_edit.text().strip()))
+            if self.xmax_edit.text().strip():
+                ax.set_xlim(right=float(self.xmax_edit.text().strip()))
+        except ValueError:
+            pass
+
+        ylabel = ["归一化强度", "光子计数 (cts)", "Log10(cts)"][ymode]
+        ax.set_title(f"{sample_display_name(self._active_path)} 多时刻剖面演化", fontfamily=self._chart_font, color=pal.canvas_fg, fontweight="bold")
+        ax.set_xlabel("空间坐标 (µm)", fontfamily=self._chart_font, color=pal.canvas_fg)
+        ax.set_ylabel(ylabel, fontfamily=self._chart_font, color=pal.canvas_fg)
+        ax.tick_params(colors=pal.canvas_fg)
+        for sp in ax.spines.values():
+            sp.set_color(pal.canvas_grid)
+        ax.grid(True, color=pal.canvas_grid, alpha=0.45)
+        leg = ax.legend(fontsize=8, frameon=False)
+        for txt in leg.get_texts():
+            txt.set_color(pal.canvas_fg)
+        self.canvas.draw_idle()
+
+        show_cols = cols[:7] if cols else list(range(min(7, len(times))))
+        self.matrix_table.setColumnCount(1 + len(show_cols))
+        self.matrix_table.setHorizontalHeaderLabels(["坐标 (µm)", *[f"{times[c]:g} ns" for c in show_cols]])
+        r0 = min(max(0, self.row_start_spin.value()), max(0, len(x) - 1))
+        r1 = min(len(x), r0 + self.row_count_spin.value())
+        self.matrix_table.setRowCount(r1 - r0)
+        for ro, ri in enumerate(range(r0, r1)):
+            self.matrix_table.setItem(ro, 0, QTableWidgetItem(f"{x[ri]:.4g}"))
+            for co, ci in enumerate(show_cols):
+                v = profiles[ri, ci]
+                self.matrix_table.setItem(ro, co + 1, QTableWidgetItem("" if not np.isfinite(v) else f"{v:.4g}"))
+
+
+class MsdFitWorker(QObject):
+    """Background thread worker calling OriginPro NLFit."""
+
+    series_ready = Signal(object)
+    progress = Signal(object, int, int)
+    error = Signal(object, str)
+    finished = Signal()
+
+    def __init__(self, paths: list[Path], model_name: str) -> None:
+        super().__init__()
+        self._paths = paths
+        self._model = model_name
+
+    @Slot()
+    def run(self) -> None:
+        try:
+            fit_profiles(
+                self._paths,
+                self._model,
+                on_series=self.series_ready.emit,
+                on_error=self.error.emit,
+                on_progress=self.progress.emit,
+            )
+        except Exception as exc:
+            self.error.emit(self._paths[0] if self._paths else Path("."), str(exc))
+        finally:
+            self.finished.emit()
+
+
+
+class _IntervalCard(QFrame):
+    """Modern Fluent card representing one linear fit interval."""
+
+    changed = Signal()
+    delete_requested = Signal(object)
+
+    def __init__(self, interval: LinearFitInterval, color_hex: str, index: int, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setObjectName("subPanel")
+        self._color_hex = color_hex
+        self._index = index
+
+        root = QVBoxLayout(self)
+        root.setContentsMargins(10, 8, 10, 8)
+        root.setSpacing(6)
+
+        head = QHBoxLayout()
+        head.setSpacing(6)
+        self.enable_chk = CheckBox(self)
+        self.enable_chk.setChecked(interval.enabled)
+        self.enable_chk.stateChanged.connect(lambda *_: self.changed.emit())
+        head.addWidget(self.enable_chk)
+
+        self.color_bar = QFrame(self)
+        self.color_bar.setFixedSize(4, 18)
+        self.color_bar.setStyleSheet(f"background-color: {color_hex}; border-radius: 2px;")
+        head.addWidget(self.color_bar)
+
+        self.name_edit = LineEdit(self)
+        self.name_edit.setText(interval.name)
+        self.name_edit.setPlaceholderText(f"区间 R{index + 1}")
+        self.name_edit.editingFinished.connect(self.changed.emit)
+        head.addWidget(self.name_edit, 1)
+
+        self.del_btn = PushButton("移除", self)
+        self.del_btn.setFixedWidth(52)
+        self.del_btn.clicked.connect(lambda: self.delete_requested.emit(self))
+        head.addWidget(self.del_btn)
+        root.addLayout(head)
+
+        row = QHBoxLayout()
+        row.setSpacing(6)
+        self.start_spin = DoubleSpinBox(self)
+        self.start_spin.setRange(-1000.0, 10000.0)
+        self.start_spin.setDecimals(3)
+        self.start_spin.setSingleStep(0.1)
+        self.start_spin.setSuffix(" ns")
+        self.start_spin.setValue(interval.start_ns)
+        self.start_spin.valueChanged.connect(lambda *_: self.changed.emit())
+
+        self.end_spin = DoubleSpinBox(self)
+        self.end_spin.setRange(-1000.0, 10000.0)
+        self.end_spin.setDecimals(3)
+        self.end_spin.setSingleStep(0.1)
+        self.end_spin.setSuffix(" ns")
+        self.end_spin.setValue(interval.end_ns)
+        self.end_spin.valueChanged.connect(lambda *_: self.changed.emit())
+
+        row.addWidget(CaptionLabel("起", self))
+        row.addWidget(self.start_spin, 1)
+        row.addWidget(CaptionLabel("止", self))
+        row.addWidget(self.end_spin, 1)
+        root.addLayout(row)
+
+    def to_interval(self) -> LinearFitInterval:
+        return LinearFitInterval(
+            name=self.name_edit.text().strip() or f"区间 R{self._index + 1}",
+            start_ns=float(self.start_spin.value()),
+            end_ns=float(self.end_spin.value()),
+            enabled=self.enable_chk.isChecked(),
+        )
+
+
+class _ExportPlotDialog(QDialog):
+    """Publication-grade MSD figure export dialog (300 / 600 DPI)."""
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setWindowTitle("导出 MSD 科研图件")
+        self.setMinimumWidth(380)
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(16, 16, 16, 16)
+        lay.setSpacing(10)
+
+        lay.addWidget(StrongBodyLabel("出版级图片导出设置", self))
+        form = QFormLayout()
+        form.setSpacing(8)
+
+        self.mode_combo = ComboBox(self)
+        self.mode_combo.addItems(["仅导出多样品叠加图", "逐样品分别导出单图", "同时导出叠加图与各单图"])
+        form.addRow("导出范围", self.mode_combo)
+
+        self.dpi_combo = ComboBox(self)
+        self.dpi_combo.addItems(["300 DPI（期刊常规）", "600 DPI（高精出版）"])
+        form.addRow("分辨率", self.dpi_combo)
+
+        self.white_bg_chk = CheckBox("强制白色出版背景", self)
+        self.white_bg_chk.setChecked(True)
+        form.addRow("画布背景", self.white_bg_chk)
+
+        self.annot_chk = CheckBox("附带 Origin 风格斜率 / R² 标注框", self)
+        self.annot_chk.setChecked(True)
+        form.addRow("拟合标注", self.annot_chk)
+        lay.addLayout(form)
+
+        btns = QHBoxLayout()
+        btns.addStretch(1)
+        cancel_btn = PushButton("取消", self)
+        cancel_btn.clicked.connect(self.reject)
+        ok_btn = PrimaryPushButton("选择目录并导出", self)
+        ok_btn.setStyleSheet(primary_accent_qss())
+        ok_btn.clicked.connect(self.accept)
+        btns.addWidget(cancel_btn)
+        btns.addWidget(ok_btn)
+        lay.addLayout(btns)
+
+    def options(self) -> tuple[int, int, bool, bool]:
+        mode_idx = self.mode_combo.currentIndex()
+        dpi = 600 if self.dpi_combo.currentIndex() == 1 else 300
+        return mode_idx, dpi, self.white_bg_chk.isChecked(), self.annot_chk.isChecked()
+
+
+class MsdAnalysisPage(QWidget):
+    """Page 3: Origin-Grade MSD Fitting, Multi-Interval Raw-Space OLS & Publication Export."""
+
+    sample_count_changed = Signal(int)
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self._chart_font = "Microsoft YaHei"
+        self._paths: list[Path] = []
+        self._visible_paths: set[Path] = set()
+        self._series_cache: dict[tuple[Path, str], MsdSeries] = {}
+        self._style_overrides: dict[Path, tuple[str, str, bool]] = {}
+        self._model_name = "GaussAmp"
+        self._x_scale = "linear"
+        self._y_scale = "linear"
+        self._intervals: list[LinearFitInterval] = self._default_intervals()
+        self._interval_cards: list[_IntervalCard] = []
+        self._legend_pills: list[tuple[Path, PushButton]] = []
+        self._cards: list[SimpleCardWidget] = []
+        self._seg_btns: list[TogglePushButton] = []
+        self._fit_thread: QThread | None = None
+        self._fit_worker: MsdFitWorker | None = None
+        self._drag_start_x: float | None = None
+        self._drag_span = None
+        self._last_fit_rows: list[tuple[str, str, str, int, float, float, float, float]] = []
+
+        self._build_ui()
+        self._rebuild_interval_cards()
+        self.refresh_theme()
+
+    @staticmethod
+    def _default_intervals() -> list[LinearFitInterval]:
+        return [
+            LinearFitInterval("早期扩散", 0.0, 1.5, True),
+            LinearFitInterval("中后期扩散", 1.5, 4.5, True),
+        ]
+
+    def _build_ui(self) -> None:
+        root = QHBoxLayout(self)
+        root.setContentsMargins(10, 8, 10, 8)
+        root.setSpacing(10)
+
+        splitter = QSplitter(Qt.Horizontal, self)
+        splitter.setHandleWidth(5)
+        root.addWidget(splitter, 1)
+
+        # ---- Left Column: Model + Origin Styling + Axis Scale ----
+        left_scroll = QScrollArea(self)
+        left_scroll.setWidgetResizable(True)
+        left_scroll.setFrameShape(QFrame.NoFrame)
+        left_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        left_scroll.setMinimumWidth(265)
+        left_scroll.setMaximumWidth(335)
+        left_host = QWidget()
+        left_col = QVBoxLayout(left_host)
+        left_col.setContentsMargins(0, 0, 2, 0)
+        left_col.setSpacing(10)
+        left_scroll.setWidget(left_host)
+
+        # Card 1: Origin Gaussian Model & Execution
+        model_card = SimpleCardWidget(self)
+        self._cards.append(model_card)
+        m_lay = QVBoxLayout(model_card)
+        m_lay.setContentsMargins(12, 10, 12, 10)
+        m_lay.setSpacing(8)
+        m_lay.addWidget(StrongBodyLabel("Origin 高斯模型", model_card))
+
+        seg_row = QHBoxLayout()
+        seg_row.setSpacing(4)
+        self.model_group = QButtonGroup(self)
+        self.model_group.setExclusive(True)
+        self.btn_gaussamp = TogglePushButton("GaussAmp", model_card)
+        self.btn_gauss = TogglePushButton("Gauss", model_card)
+        self.btn_gaussamp.setChecked(True)
+        for idx, btn in enumerate((self.btn_gaussamp, self.btn_gauss)):
+            self.model_group.addButton(btn, idx)
+            self._seg_btns.append(btn)
+            seg_row.addWidget(btn, 1)
+        self.model_group.idClicked.connect(self._on_model_changed)
+        m_lay.addLayout(seg_row)
+
+        self.formula_lbl = CaptionLabel("y = y₀ + A · exp(−(x − x_c)² / (2w²))", model_card)
+        self.formula_lbl.setWordWrap(True)
+        m_lay.addWidget(self.formula_lbl)
+
+        self.run_fit_btn = PrimaryPushButton("执行 Origin 拟合", model_card)
+        self.run_fit_btn.setStyleSheet(primary_accent_qss())
+        self.run_fit_btn.clicked.connect(self.run_origin_fit)
+        m_lay.addWidget(self.run_fit_btn)
+
+        sample_btns = QHBoxLayout()
+        sample_btns.setSpacing(6)
+        add_csv_btn = PushButton("导入剖面 CSV", model_card)
+        add_csv_btn.clicked.connect(self._browse_csvs)
+        clear_btn = PushButton("清空样品", model_card)
+        clear_btn.clicked.connect(self.clear_samples)
+        sample_btns.addWidget(add_csv_btn, 1)
+        sample_btns.addWidget(clear_btn)
+        m_lay.addLayout(sample_btns)
+
+        self.fit_status_lbl = CaptionLabel("尚未导入剖面 CSV，请从第 2 步送入或直接导入", model_card)
+        self.fit_status_lbl.setWordWrap(True)
+        m_lay.addWidget(self.fit_status_lbl)
+        left_col.addWidget(model_card)
+
+        # Card 2: Origin Plot Style Presets
+        style_card = SimpleCardWidget(self)
+        self._cards.append(style_card)
+        s_lay = QVBoxLayout(style_card)
+        s_lay.setContentsMargins(12, 10, 12, 10)
+        s_lay.setSpacing(7)
+        s_lay.addWidget(StrongBodyLabel("Origin 绘图样式预设", style_card))
+
+        s_form = QFormLayout()
+        s_form.setSpacing(6)
+        self.palette_combo = ComboBox(style_card)
+        self._palette_keys = list(ORIGIN_PALETTES.keys())
+        for k in self._palette_keys:
+            self.palette_combo.addItem(ORIGIN_PALETTES[k][0])
+        self.palette_combo.currentIndexChanged.connect(lambda *_: self._refresh_all_views())
+        s_form.addRow("配色方案", self.palette_combo)
+
+        self.symbol_combo = ComboBox(style_card)
+        self._symbol_keys = list(ORIGIN_SYMBOL_SETS.keys())
+        for k in self._symbol_keys:
+            self.symbol_combo.addItem(ORIGIN_SYMBOL_SETS[k][0])
+        self.symbol_combo.currentIndexChanged.connect(lambda *_: self._refresh_all_views())
+        s_form.addRow("符号序列", self.symbol_combo)
+
+        self.symbol_size_spin = DoubleSpinBox(style_card)
+        self.symbol_size_spin.setRange(2.0, 14.0)
+        self.symbol_size_spin.setDecimals(1)
+        self.symbol_size_spin.setSingleStep(0.5)
+        self.symbol_size_spin.setValue(5.5)
+        self.symbol_size_spin.valueChanged.connect(lambda *_: self._redraw_chart())
+        s_form.addRow("符号尺寸", self.symbol_size_spin)
+
+        self.point_skip_spin = SpinBox(style_card)
+        self.point_skip_spin.setRange(1, 20)
+        self.point_skip_spin.setValue(1)
+        self.point_skip_spin.valueChanged.connect(lambda *_: self._redraw_chart())
+        s_form.addRow("抽稀步长", self.point_skip_spin)
+        s_lay.addLayout(s_form)
+        left_col.addWidget(style_card)
+
+        # Card 3: Axes & Viewport Range
+        axis_card = SimpleCardWidget(self)
+        self._cards.append(axis_card)
+        a_lay = QVBoxLayout(axis_card)
+        a_lay.setContentsMargins(12, 10, 12, 10)
+        a_lay.setSpacing(7)
+        a_lay.addWidget(StrongBodyLabel("坐标与显示范围", axis_card))
+
+        x_scale_row = QHBoxLayout()
+        x_scale_row.setSpacing(4)
+        x_scale_row.addWidget(CaptionLabel("X 轴", axis_card))
+        self.x_scale_group = QButtonGroup(self)
+        self.btn_x_lin = TogglePushButton("线性", axis_card)
+        self.btn_x_log = TogglePushButton("对数", axis_card)
+        self.btn_x_lin.setChecked(True)
+        for idx, b in enumerate((self.btn_x_lin, self.btn_x_log)):
+            self.x_scale_group.addButton(b, idx)
+            self._seg_btns.append(b)
+            x_scale_row.addWidget(b, 1)
+        self.x_scale_group.idClicked.connect(self._on_scale_changed)
+        a_lay.addLayout(x_scale_row)
+
+        y_scale_row = QHBoxLayout()
+        y_scale_row.setSpacing(4)
+        y_scale_row.addWidget(CaptionLabel("Y 轴", axis_card))
+        self.y_scale_group = QButtonGroup(self)
+        self.btn_y_lin = TogglePushButton("线性", axis_card)
+        self.btn_y_log = TogglePushButton("对数", axis_card)
+        self.btn_y_lin.setChecked(True)
+        for idx, b in enumerate((self.btn_y_lin, self.btn_y_log)):
+            self.y_scale_group.addButton(b, idx)
+            self._seg_btns.append(b)
+            y_scale_row.addWidget(b, 1)
+        self.y_scale_group.idClicked.connect(self._on_scale_changed)
+        a_lay.addLayout(y_scale_row)
+
+        rng_grid = QGridLayout()
+        rng_grid.setSpacing(5)
+        self.xmin_edit = LineEdit(axis_card)
+        self.xmin_edit.setPlaceholderText("X Min")
+        self.xmax_edit = LineEdit(axis_card)
+        self.xmax_edit.setPlaceholderText("X Max")
+        self.ymin_edit = LineEdit(axis_card)
+        self.ymin_edit.setPlaceholderText("Y Min")
+        self.ymax_edit = LineEdit(axis_card)
+        self.ymax_edit.setPlaceholderText("Y Max")
+        for ed in (self.xmin_edit, self.xmax_edit, self.ymin_edit, self.ymax_edit):
+            ed.editingFinished.connect(self._redraw_chart)
+        rng_grid.addWidget(self.xmin_edit, 0, 0)
+        rng_grid.addWidget(self.xmax_edit, 0, 1)
+        rng_grid.addWidget(self.ymin_edit, 1, 0)
+        rng_grid.addWidget(self.ymax_edit, 1, 1)
+        a_lay.addLayout(rng_grid)
+
+        quick_row = QHBoxLayout()
+        quick_row.setSpacing(4)
+        btn_auto = PushButton("自动范围", axis_card)
+        btn_auto.clicked.connect(self._preset_auto_range)
+        btn_post = PushButton("峰后区间", axis_card)
+        btn_post.clicked.connect(self._preset_post_peak)
+        btn_loglog = PushButton("双对数坐标", axis_card)
+        btn_loglog.clicked.connect(self._preset_log_log)
+        for b in (btn_auto, btn_post, btn_loglog):
+            quick_row.addWidget(b, 1)
+        a_lay.addLayout(quick_row)
+
+        a_lay.addWidget(CaptionLabel("提示：切换对数轴或范围仅影响视觉，线性回归始终在原始空间计算。", axis_card))
+        left_col.addWidget(axis_card)
+        left_col.addStretch(1)
+
+        # ---- Center Column: Legend Pills + Warning Banner + MSD Canvas + OLS Results Table ----
+        center_host = QWidget(self)
+        center_col = QVBoxLayout(center_host)
+        center_col.setContentsMargins(0, 0, 0, 0)
+        center_col.setSpacing(10)
+
+        chart_card = SimpleCardWidget(self)
+        self._cards.append(chart_card)
+        ch_lay = QVBoxLayout(chart_card)
+        ch_lay.setContentsMargins(12, 10, 12, 10)
+        ch_lay.setSpacing(7)
+
+        ch_head = QHBoxLayout()
+        ch_head.setSpacing(6)
+        ch_head.addWidget(StrongBodyLabel("MSD 扩散曲线与原始空间分段线性回归", chart_card))
+        ch_head.addStretch(1)
+        self.color_btn = PushButton("修改颜色", chart_card)
+        self.color_btn.clicked.connect(self._pick_sample_color)
+        self.export_overlay_btn = PushButton("导出叠加图", chart_card)
+        self.export_overlay_btn.clicked.connect(self._quick_export_overlay)
+        self.export_batch_btn = PrimaryPushButton("分别 / 批量导出图片", chart_card)
+        self.export_batch_btn.setStyleSheet(primary_accent_qss())
+        self.export_batch_btn.clicked.connect(self._open_export_dialog)
+        ch_head.addWidget(self.color_btn)
+        ch_head.addWidget(self.export_overlay_btn)
+        ch_head.addWidget(self.export_batch_btn)
+        ch_lay.addLayout(ch_head)
+
+        # Clickable Colored Legend Pills Strip
+        self.legend_scroll = QScrollArea(chart_card)
+        self.legend_scroll.setWidgetResizable(True)
+        self.legend_scroll.setFrameShape(QFrame.NoFrame)
+        self.legend_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.legend_scroll.setFixedHeight(36)
+        self.legend_host = QWidget()
+        self.legend_layout = QHBoxLayout(self.legend_host)
+        self.legend_layout.setContentsMargins(0, 2, 0, 2)
+        self.legend_layout.setSpacing(6)
+        self.legend_layout.addStretch(1)
+        self.legend_scroll.setWidget(self.legend_host)
+        ch_lay.addWidget(self.legend_scroll)
+
+        # Amber Log Non-Positive Points Hidden Banner
+        self.log_warn_banner = QFrame(chart_card)
+        self.log_warn_banner.setVisible(False)
+        wb_lay = QHBoxLayout(self.log_warn_banner)
+        wb_lay.setContentsMargins(10, 5, 10, 5)
+        self.log_warn_lbl = BodyLabel("", self.log_warn_banner)
+        self.log_warn_lbl.setWordWrap(True)
+        wb_lay.addWidget(self.log_warn_lbl, 1)
+        ch_lay.addWidget(self.log_warn_banner)
+
+        # Interactive Matplotlib MSD Canvas (supports horizontal drag to create interval)
+        self.figure = Figure(figsize=(6.8, 4.1), dpi=100)
+        self.figure.subplots_adjust(left=0.11, right=0.97, top=0.90, bottom=0.14)
+        self.canvas = FigureCanvas(self.figure)
+        self.canvas.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+        self.canvas.setMinimumHeight(280)
+        self.canvas.mpl_connect("button_press_event", self._on_canvas_press)
+        self.canvas.mpl_connect("motion_notify_event", self._on_canvas_move)
+        self.canvas.mpl_connect("button_release_event", self._on_canvas_release)
+        ch_lay.addWidget(self.canvas, 1)
+
+        ch_lay.addWidget(CaptionLabel("交互提示：在画布上按住左键水平拖拽可直接新建拟合区间；点击上方样品胶囊可切换显示/隐藏。", chart_card))
+        center_col.addWidget(chart_card, 3)
+
+        # Raw-Space OLS Results Table Card
+        res_card = SimpleCardWidget(self)
+        self._cards.append(res_card)
+        r_lay = QVBoxLayout(res_card)
+        r_lay.setContentsMargins(12, 10, 12, 10)
+        r_lay.setSpacing(6)
+
+        r_head = QHBoxLayout()
+        r_head.addWidget(StrongBodyLabel("原始空间分段线性回归结果 (MSD = k·t + b)", res_card))
+        r_head.addStretch(1)
+        copy_btn = PushButton("复制结果表", res_card)
+        copy_btn.clicked.connect(self._copy_fit_table)
+        export_csv_btn = PushButton("导出拟合表 CSV", res_card)
+        export_csv_btn.clicked.connect(self._export_fit_csv)
+        r_head.addWidget(copy_btn)
+        r_head.addWidget(export_csv_btn)
+        r_lay.addLayout(r_head)
+
+        self.fit_table = TableWidget(res_card)
+        self.fit_table.setColumnCount(8)
+        self.fit_table.setHorizontalHeaderLabels(
+            ["区间", "样品", "时间范围 (ns)", "有效 N", "斜率 k (µm²/ns)", "截距 b (µm²)", "R²", "D = k/2 (cm²/s)"]
+        )
+        self.fit_table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        self.fit_table.setSelectionBehavior(QAbstractItemView.SelectRows)
+        self.fit_table.verticalHeader().setVisible(False)
+        self.fit_table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
+        self.fit_table.setMinimumHeight(140)
+        r_lay.addWidget(self.fit_table, 1)
+        center_col.addWidget(res_card, 2)
+
+        # ---- Right Column: Modern Card-Based Interval Manager ----
+        right_card = SimpleCardWidget(self)
+        self._cards.append(right_card)
+        right_card.setMinimumWidth(265)
+        right_card.setMaximumWidth(340)
+        ri_lay = QVBoxLayout(right_card)
+        ri_lay.setContentsMargins(12, 10, 12, 10)
+        ri_lay.setSpacing(8)
+
+        ri_head = QHBoxLayout()
+        ri_head.addWidget(StrongBodyLabel("线性拟合区间管理", right_card))
+        ri_head.addStretch(1)
+        self.interval_count_lbl = CaptionLabel("2 个区间", right_card)
+        ri_head.addWidget(self.interval_count_lbl)
+        ri_lay.addLayout(ri_head)
+
+        ri_btns = QHBoxLayout()
+        ri_btns.setSpacing(5)
+        add_intv_btn = PrimaryPushButton("新增区间", right_card)
+        add_intv_btn.setStyleSheet(primary_accent_qss())
+        add_intv_btn.clicked.connect(self._add_interval)
+        reset_intv_btn = PushButton("恢复默认", right_card)
+        reset_intv_btn.clicked.connect(self._reset_intervals)
+        clear_intv_btn = PushButton("清空", right_card)
+        clear_intv_btn.clicked.connect(self._clear_intervals)
+        ri_btns.addWidget(add_intv_btn, 1)
+        ri_btns.addWidget(reset_intv_btn)
+        ri_btns.addWidget(clear_intv_btn)
+        ri_lay.addLayout(ri_btns)
+
+        self.interval_scroll = QScrollArea(right_card)
+        self.interval_scroll.setWidgetResizable(True)
+        self.interval_scroll.setFrameShape(QFrame.NoFrame)
+        self.interval_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.interval_container = QWidget()
+        self.interval_layout = QVBoxLayout(self.interval_container)
+        self.interval_layout.setContentsMargins(0, 0, 2, 0)
+        self.interval_layout.setSpacing(8)
+        self.interval_layout.addStretch(1)
+        self.interval_scroll.setWidget(self.interval_container)
+        ri_lay.addWidget(self.interval_scroll, 1)
+
+        splitter.addWidget(left_scroll)
+        splitter.addWidget(center_host)
+        splitter.addWidget(right_card)
+        splitter.setStretchFactor(0, 0)
+        splitter.setStretchFactor(1, 1)
+        splitter.setStretchFactor(2, 0)
+        splitter.setSizes([285, 760, 285])
+
+    # ---- Public API ----
+
+    def load_profile_files(self, paths: list[Path], *, auto_fit: bool = False) -> None:
+        existing = set(self._paths)
+        added = 0
+        for p in paths:
+            rp = Path(p)
+            if rp.suffix.lower() == ".csv" and rp.exists() and rp not in existing:
+                self._paths.append(rp)
+                self._visible_paths.add(rp)
+                existing.add(rp)
+                added += 1
+        self.sample_count_changed.emit(len(self._paths))
+        if added > 0:
+            self.fit_status_lbl.setText(f"已加载 {len(self._paths)} 份剖面 CSV，点击“执行 Origin 拟合”计算 MSD")
+        self._refresh_all_views()
+        if auto_fit and self._paths:
+            self.run_origin_fit()
+
+    def clear_samples(self) -> None:
+        self._paths.clear()
+        self._visible_paths.clear()
+        self._series_cache.clear()
+        self._style_overrides.clear()
+        self.sample_count_changed.emit(0)
+        self.fit_status_lbl.setText("已清空样品队列")
+        self._refresh_all_views()
+
+    def set_precomputed_series(self, series_list: list[MsdSeries], *, model_name: str | None = None) -> None:
+        """Inject precomputed MsdSeries (useful for automated tests or external pipelines)."""
+        model = model_name or self._model_name
+        for s in series_list:
+            if s.path not in self._paths:
+                self._paths.append(s.path)
+                self._visible_paths.add(s.path)
+            self._series_cache[(s.path, model)] = s
+        self.sample_count_changed.emit(len(self._paths))
+        self.fit_status_lbl.setText(f"已载入 {len(series_list)} 条 {model} MSD 曲线")
+        self._refresh_all_views()
+
+    def refresh_theme(self) -> None:
+        pal = current_palette(qconfig.theme)
+        cqss = card_qss(pal)
+        for card in self._cards:
+            card.setStyleSheet(cqss)
+        sqss = segment_button_qss(pal)
+        for btn in self._seg_btns:
+            btn.setStyleSheet(sqss)
+        self.log_warn_banner.setStyleSheet(
+            f"QFrame {{ background-color: {pal.warn_bg}; border: 1px solid {pal.warn_border}; border-radius: 6px; }}"
+        )
+        self.log_warn_lbl.setStyleSheet(f"color: {pal.warn_text}; font-size: 12px;")
+        self._rebuild_legend_pills()
+        self._redraw_chart()
+
+    # ---- Model & Origin Fitting ----
+
+    def _on_model_changed(self, idx: int) -> None:
+        self._model_name = MODELS[idx] if 0 <= idx < len(MODELS) else "GaussAmp"
+        if self._model_name == "GaussAmp":
+            self.formula_lbl.setText("y = y₀ + A · exp(−(x − x_c)² / (2w²))  [幅值参数化]")
+        else:
+            self.formula_lbl.setText("y = y₀ + (A / (w√(π/2))) · exp(−2(x − x_c)² / w²)  [面积参数化]")
+        self._refresh_all_views()
+
+    def run_origin_fit(self) -> None:
+        if not self._paths:
+            QMessageBox.information(self, "未导入剖面", "请先从“导出结果”页送入剖面 CSV，或点击“导入剖面 CSV”。")
+            return
+        if self._fit_thread is not None:
+            return
+        pending = [p for p in self._paths if (p, self._model_name) not in self._series_cache]
+        if not pending:
+            self.fit_status_lbl.setText(f"当前 {len(self._paths)} 份样品的 {self._model_name} 拟合结果已全部缓存。")
+            self._refresh_all_views()
+            return
+
+        self.run_fit_btn.setEnabled(False)
+        self.fit_status_lbl.setText(f"正在调用 OriginPro 执行 {self._model_name} 拟合 (0/{len(pending)})...")
+        self._fit_thread = QThread(self)
+        self._fit_worker = MsdFitWorker(pending, self._model_name)
+        self._fit_worker.moveToThread(self._fit_thread)
+        self._fit_thread.started.connect(self._fit_worker.run)
+        self._fit_worker.series_ready.connect(self._on_series_ready)
+        self._fit_worker.progress.connect(self._on_fit_progress)
+        self._fit_worker.error.connect(self._on_fit_error)
+        self._fit_worker.finished.connect(self._on_fit_finished)
+        self._fit_thread.start()
+
+    def _on_series_ready(self, series: MsdSeries) -> None:
+        self._series_cache[(series.path, self._model_name)] = series
+        self._refresh_all_views()
+
+    def _on_fit_progress(self, path: Path, done: int, total: int) -> None:
+        self.fit_status_lbl.setText(f"Origin 拟合中：{sample_display_name(path)} ({done}/{total})")
+
+    def _on_fit_error(self, path: Path, message: str) -> None:
+        self.fit_status_lbl.setText(f"拟合失败 ({sample_display_name(path)})：{message}")
+
+    def _on_fit_finished(self) -> None:
+        if self._fit_thread is not None:
+            self._fit_thread.quit()
+            self._fit_thread.wait(2000)
+            self._fit_thread.deleteLater()
+            self._fit_thread = None
+        if self._fit_worker is not None:
+            self._fit_worker.deleteLater()
+            self._fit_worker = None
+        self.run_fit_btn.setEnabled(True)
+        cached = sum(1 for p in self._paths if (p, self._model_name) in self._series_cache)
+        if cached > 0:
+            self.fit_status_lbl.setText(f"Origin {self._model_name} 拟合完成：{cached}/{len(self._paths)} 份样品就绪")
+        self._refresh_all_views()
+
+    def _browse_csvs(self) -> None:
+        files, _ = QFileDialog.getOpenFileNames(self, "导入剖面 CSV", "", "CSV 文件 (*.csv)")
+        if files:
+            self.load_profile_files([Path(f) for f in files])
+
+    # ---- Legend Pills & Sample Styling ----
+
+    def _palette_key(self) -> str:
+        idx = self.palette_combo.currentIndex()
+        return self._palette_keys[idx] if 0 <= idx < len(self._palette_keys) else "origin_npg"
+
+    def _symbol_key(self) -> str:
+        idx = self.symbol_combo.currentIndex()
+        return self._symbol_keys[idx] if 0 <= idx < len(self._symbol_keys) else "solid"
+
+    def _rebuild_legend_pills(self) -> None:
+        while self.legend_layout.count():
+            item = self.legend_layout.takeAt(0)
+            w = item.widget()
+            if w is not None:
+                w.deleteLater()
+        self._legend_pills.clear()
+
+        pal = current_palette(qconfig.theme)
+        if not self._paths:
+            lbl = CaptionLabel("暂无样品图例", self.legend_host)
+            self.legend_layout.addWidget(lbl)
+            self.legend_layout.addStretch(1)
+            return
+
+        pk = self._palette_key()
+        sk = self._symbol_key()
+        for idx, p in enumerate(self._paths):
+            color, marker, hollow = style_for_series(idx, pk, sk, self._style_overrides.get(p))
+            visible = p in self._visible_paths
+            fitted = (p, self._model_name) in self._series_cache
+            glyph = _symbol_glyph(marker, hollow)
+            suffix = "" if fitted else " (待拟合)"
+            btn = PushButton(f"{glyph} {sample_display_name(p)}{suffix}", self.legend_host)
+            btn.setFixedHeight(26)
+            if visible:
+                btn.setStyleSheet(
+                    f"PushButton {{ background-color: {pal.subtle_bg}; color: {pal.text}; "
+                    f"border: 1.5px solid {color}; border-radius: 13px; padding: 2px 10px; font-weight: 600; }}"
+                )
+            else:
+                btn.setStyleSheet(
+                    f"PushButton {{ background-color: transparent; color: {pal.caption}; "
+                    f"border: 1px dashed {pal.card_border}; border-radius: 13px; padding: 2px 10px; }}"
+                )
+            btn.clicked.connect(lambda _=False, path=p: self._toggle_sample_visible(path))
+            self.legend_layout.addWidget(btn)
+            self._legend_pills.append((p, btn))
+        self.legend_layout.addStretch(1)
+
+    def _toggle_sample_visible(self, path: Path) -> None:
+        if path in self._visible_paths:
+            self._visible_paths.remove(path)
+        else:
+            self._visible_paths.add(path)
+        self._refresh_all_views()
+
+    def _pick_sample_color(self) -> None:
+        if not self._paths:
+            return
+        target = next((p for p in self._paths if p in self._visible_paths), self._paths[0])
+        idx = self._paths.index(target)
+        cur_color, marker, hollow = style_for_series(idx, self._palette_key(), self._symbol_key(), self._style_overrides.get(target))
+        chosen = QColorDialog.getColor(parent=self, title=f"选择 {sample_display_name(target)} 颜色")
+        if chosen.isValid():
+            self._style_overrides[target] = (chosen.name(), marker, hollow)
+            self._refresh_all_views()
+
+    # ---- Scale & Range Presets ----
+
+    def _on_scale_changed(self) -> None:
+        self._x_scale = "log" if self.btn_x_log.isChecked() else "linear"
+        self._y_scale = "log" if self.btn_y_log.isChecked() else "linear"
+        self._redraw_chart()
+
+    def _preset_auto_range(self) -> None:
+        for ed in (self.xmin_edit, self.xmax_edit, self.ymin_edit, self.ymax_edit):
+            ed.clear()
+        self._redraw_chart()
+
+    def _preset_post_peak(self) -> None:
+        self.xmin_edit.setText("0")
+        self.xmax_edit.clear()
+        self.ymin_edit.setText("0")
+        self.ymax_edit.clear()
+        self._redraw_chart()
+
+    def _preset_log_log(self) -> None:
+        self.btn_x_log.setChecked(True)
+        self.btn_y_log.setChecked(True)
+        self._on_scale_changed()
+
+    @staticmethod
+    def _parse_opt_float(edit: LineEdit) -> float | None:
+        txt = edit.text().strip()
+        if not txt:
+            return None
+        try:
+            v = float(txt)
+            return v if math.isfinite(v) else None
+        except ValueError:
+            return None
+
+    # ---- Interval Cards ----
+
+    def _rebuild_interval_cards(self) -> None:
+        while self.interval_layout.count():
+            item = self.interval_layout.takeAt(0)
+            w = item.widget()
+            if w is not None:
+                w.deleteLater()
+        self._interval_cards.clear()
+
+        for idx, intv in enumerate(self._intervals):
+            color_hex = INTERVAL_STYLES[idx % len(INTERVAL_STYLES)][0]
+            card = _IntervalCard(intv, color_hex, idx, self.interval_container)
+            card.changed.connect(self._sync_intervals_from_cards)
+            card.delete_requested.connect(self._remove_interval_card)
+            self.interval_layout.addWidget(card)
+            self._interval_cards.append(card)
+        self.interval_layout.addStretch(1)
+        self.interval_count_lbl.setText(f"{len(self._intervals)} 个区间")
+
+    def _sync_intervals_from_cards(self) -> None:
+        self._intervals = [c.to_interval() for c in self._interval_cards]
+        self._redraw_chart()
+        self._rebuild_fit_table()
+
+    def _remove_interval_card(self, card: _IntervalCard) -> None:
+        if card in self._interval_cards:
+            idx = self._interval_cards.index(card)
+            self._intervals.pop(idx)
+            self._rebuild_interval_cards()
+            self._redraw_chart()
+            self._rebuild_fit_table()
+
+    def _add_interval(self) -> None:
+        last_end = max((max(i.start_ns, i.end_ns) for i in self._intervals), default=0.0)
+        self._intervals.append(LinearFitInterval(f"区间 R{len(self._intervals) + 1}", last_end, last_end + 2.0, True))
+        self._rebuild_interval_cards()
+        self._redraw_chart()
+        self._rebuild_fit_table()
+
+    def _reset_intervals(self) -> None:
+        self._intervals = self._default_intervals()
+        self._rebuild_interval_cards()
+        self._redraw_chart()
+        self._rebuild_fit_table()
+
+    def _clear_intervals(self) -> None:
+        self._intervals.clear()
+        self._rebuild_interval_cards()
+        self._redraw_chart()
+        self._rebuild_fit_table()
+
+    # ---- Drag-to-Create Interval on Canvas ----
+
+    def _on_canvas_press(self, event) -> None:
+        if event.inaxes is None or event.button != 1 or event.xdata is None:
+            return
+        self._drag_start_x = float(event.xdata)
+
+    def _on_canvas_move(self, event) -> None:
+        if self._drag_start_x is None or event.inaxes is None or event.xdata is None:
+            return
+        if self._drag_span is not None:
+            try:
+                self._drag_span.remove()
+            except Exception:
+                pass
+            self._drag_span = None
+        lo = min(self._drag_start_x, float(event.xdata))
+        hi = max(self._drag_start_x, float(event.xdata))
+        self._drag_span = event.inaxes.axvspan(lo, hi, color="#25e69f", alpha=0.20, zorder=5)
+        self.canvas.draw_idle()
+
+    def _on_canvas_release(self, event) -> None:
+        if self._drag_start_x is None:
+            return
+        start_x = self._drag_start_x
+        self._drag_start_x = None
+        if self._drag_span is not None:
+            try:
+                self._drag_span.remove()
+            except Exception:
+                pass
+            self._drag_span = None
+        if event.inaxes is None or event.xdata is None:
+            self.canvas.draw_idle()
+            return
+        end_x = float(event.xdata)
+        if abs(end_x - start_x) < 1e-3:
+            self.canvas.draw_idle()
+            return
+        lo, hi = sorted((start_x, end_x))
+        self._intervals.append(LinearFitInterval(f"拖选区间 R{len(self._intervals) + 1}", round(lo, 3), round(hi, 3), True))
+        self._rebuild_interval_cards()
+        self._redraw_chart()
+        self._rebuild_fit_table()
+
+    # ---- Rendering & Fit Table ----
+
+    def _visible_series_entries(self) -> list[tuple[MsdSeries, int, tuple[str, str, bool] | None]]:
+        entries: list[tuple[MsdSeries, int, tuple[str, str, bool] | None]] = []
+        for idx, p in enumerate(self._paths):
+            if p not in self._visible_paths:
+                continue
+            s = self._series_cache.get((p, self._model_name))
+            if s is not None:
+                entries.append((s, idx, self._style_overrides.get(p)))
+        return entries
+
+    def _refresh_all_views(self) -> None:
+        self._rebuild_legend_pills()
+        self._redraw_chart()
+        self._rebuild_fit_table()
+
+    def _redraw_chart(self) -> None:
+        pal = current_palette(qconfig.theme)
+        self.figure.clear()
+        self.figure.patch.set_alpha(0)
+        ax = self.figure.add_subplot(111)
+        ax.set_facecolor(pal.canvas_bg)
+
+        entries = self._visible_series_entries()
+        if not entries:
+            ax.set_title(
+                "请导入剖面 CSV 并执行 Origin 拟合以展示 MSD 扩散曲线",
+                fontfamily=self._chart_font,
+                color=pal.caption,
+                fontsize=10.5,
+            )
+            ax.set_xticks([])
+            ax.set_yticks([])
+            for sp in ax.spines.values():
+                sp.set_color(pal.canvas_grid)
+            self.log_warn_banner.setVisible(False)
+            self.canvas.draw_idle()
+            return
+
+        hidden_total, hidden_notes = render_msd_axes(
+            ax,
+            entries,
+            self._intervals,
+            model_name=self._model_name,
+            x_scale=self._x_scale,
+            y_scale=self._y_scale,
+            x_min=self._parse_opt_float(self.xmin_edit),
+            x_max=self._parse_opt_float(self.xmax_edit),
+            y_min=self._parse_opt_float(self.ymin_edit),
+            y_max=self._parse_opt_float(self.ymax_edit),
+            palette_key=self._palette_key(),
+            symbol_set_key=self._symbol_key(),
+            symbol_size=float(self.symbol_size_spin.value()),
+            point_skip=int(self.point_skip_spin.value()),
+            title=f"MSD 扩散演化 · {self._model_name}",
+            annotate_fits=False,
+            chart_font=self._chart_font,
+            foreground=pal.canvas_fg,
+            grid_color=pal.canvas_grid,
+            bg_color=pal.canvas_bg,
+        )
+        if hidden_total > 0:
+            detail = "；".join(hidden_notes[:4])
+            self.log_warn_lbl.setText(
+                f"对数坐标下已自动隐藏 {hidden_total} 个非正数据点（{detail}）。原始空间线性回归与下方结果表不受影响。"
+            )
+            self.log_warn_banner.setVisible(True)
+        else:
+            self.log_warn_banner.setVisible(False)
+        self.canvas.draw_idle()
+
+    def _rebuild_fit_table(self) -> None:
+        entries = self._visible_series_entries()
+        rows: list[tuple[str, str, str, int, float, float, float, float]] = []
+        for intv in self._intervals:
+            if not intv.enabled:
+                continue
+            lo = min(intv.start_ns, intv.end_ns)
+            hi = max(intv.start_ns, intv.end_ns)
+            for s, _, _ in entries:
+                res = fit_linear_interval(
+                    s.time_ns,
+                    s.msd_um2,
+                    lo,
+                    hi,
+                    interval_name=intv.name,
+                    sample_name=sample_display_name(s.path),
+                )
+                rows.append((
+                    res.interval_name,
+                    res.sample_name,
+                    f"{lo:.3g} ~ {hi:.3g}",
+                    res.valid_points,
+                    res.slope,
+                    res.intercept,
+                    res.r_squared,
+                    res.diffusivity_cm2_s,
+                ))
+        self._last_fit_rows = rows
+        self.fit_table.setRowCount(len(rows))
+        for r, row in enumerate(rows):
+            vals = [
+                row[0],
+                row[1],
+                row[2],
+                str(row[3]),
+                f"{row[4]:.5g}" if math.isfinite(row[4]) else "--",
+                f"{row[5]:.5g}" if math.isfinite(row[5]) else "--",
+                f"{row[6]:.4f}" if math.isfinite(row[6]) else "--",
+                f"{row[7]:.4g}" if math.isfinite(row[7]) else "--",
+            ]
+            for c, txt in enumerate(vals):
+                self.fit_table.setItem(r, c, QTableWidgetItem(txt))
+
+    def _copy_fit_table(self) -> None:
+        if not self._last_fit_rows:
+            return
+        headers = ["区间", "样品", "时间范围(ns)", "有效N", "斜率k(um2/ns)", "截距b(um2)", "R2", "D=k/2(cm2/s)"]
+        lines = ["\t".join(headers)]
+        for row in self._last_fit_rows:
+            lines.append("\t".join([
+                row[0], row[1], row[2], str(row[3]),
+                f"{row[4]:.6g}" if math.isfinite(row[4]) else "",
+                f"{row[5]:.6g}" if math.isfinite(row[5]) else "",
+                f"{row[6]:.5f}" if math.isfinite(row[6]) else "",
+                f"{row[7]:.6g}" if math.isfinite(row[7]) else "",
+            ]))
+        QApplication.clipboard().setText("\n".join(lines))
+        self.fit_status_lbl.setText("已将线性回归结果表复制到剪贴板（可直接粘贴至 Origin / Excel）")
+
+    def _export_fit_csv(self) -> None:
+        if not self._last_fit_rows:
+            QMessageBox.information(self, "无可导出数据", "当前没有可导出的线性回归结果。")
+            return
+        out_path, _ = QFileDialog.getSaveFileName(self, "导出拟合结果 CSV", "msd_linear_fits.csv", "CSV 文件 (*.csv)")
+        if not out_path:
+            return
+        with Path(out_path).open("w", encoding="utf-8-sig", newline="") as f:
+            writer = csv.writer(f)
+            writer.writerow(["区间", "样品", "时间范围(ns)", "有效N", "斜率k(um2/ns)", "截距b(um2)", "R2", "D=k/2(cm2/s)"])
+            for row in self._last_fit_rows:
+                writer.writerow(row)
+        self.fit_status_lbl.setText(f"已导出拟合结果：{Path(out_path).name}")
+
+    # ---- Publication Plot Export ----
+
+    def _render_to_file(
+        self,
+        out_file: Path,
+        entries: list[tuple[MsdSeries, int, tuple[str, str, bool] | None]],
+        *,
+        dpi: int,
+        white_bg: bool,
+        annotate: bool,
+        title: str,
+    ) -> None:
+        pal = current_palette(qconfig.theme)
+        bg = "#ffffff" if white_bg else pal.canvas_bg
+        fg = "#111827" if white_bg else pal.canvas_fg
+        grid = "#cbd5e1" if white_bg else pal.canvas_grid
+        fig = Figure(figsize=(7.2, 5.0), dpi=dpi)
+        fig.patch.set_facecolor(bg)
+        ax = fig.add_subplot(111)
+        ax.set_facecolor(bg)
+        render_msd_axes(
+            ax,
+            entries,
+            self._intervals,
+            model_name=self._model_name,
+            x_scale=self._x_scale,
+            y_scale=self._y_scale,
+            x_min=self._parse_opt_float(self.xmin_edit),
+            x_max=self._parse_opt_float(self.xmax_edit),
+            y_min=self._parse_opt_float(self.ymin_edit),
+            y_max=self._parse_opt_float(self.ymax_edit),
+            palette_key=self._palette_key(),
+            symbol_set_key=self._symbol_key(),
+            symbol_size=float(self.symbol_size_spin.value()),
+            point_skip=int(self.point_skip_spin.value()),
+            title=title,
+            annotate_fits=annotate,
+            chart_font=self._chart_font,
+            foreground=fg,
+            grid_color=grid,
+            bg_color=bg,
+        )
+        fig.tight_layout()
+        fig.savefig(out_file, dpi=dpi, facecolor=bg)
+
+    def _quick_export_overlay(self) -> None:
+        entries = self._visible_series_entries()
+        if not entries:
+            QMessageBox.information(self, "无可导出曲线", "请先执行 Origin 拟合并至少保持一个样品可见。")
+            return
+        out_path, _ = QFileDialog.getSaveFileName(self, "导出 MSD 叠加图", f"MSD_Overlay_{self._model_name}.png", "PNG 图片 (*.png)")
+        if not out_path:
+            return
+        self._render_to_file(
+            Path(out_path),
+            entries,
+            dpi=300,
+            white_bg=True,
+            annotate=True,
+            title=f"MSD 扩散演化叠加图 · {self._model_name}",
+        )
+        self.fit_status_lbl.setText(f"已导出叠加图：{Path(out_path).name}")
+
+    def _open_export_dialog(self) -> None:
+        entries = self._visible_series_entries()
+        if not entries:
+            QMessageBox.information(self, "无可导出曲线", "请先执行 Origin 拟合并至少保持一个样品可见。")
+            return
+        dlg = _ExportPlotDialog(self)
+        if dlg.exec() != QDialog.Accepted:
+            return
+        mode_idx, dpi, white_bg, annotate = dlg.options()
+        out_dir_str = QFileDialog.getExistingDirectory(self, "选择图片导出目录")
+        if not out_dir_str:
+            return
+        out_dir = Path(out_dir_str)
+        exported = 0
+        if mode_idx in (0, 2):
+            self._render_to_file(
+                out_dir / f"MSD_Overlay_{self._model_name}_{dpi}dpi.png",
+                entries,
+                dpi=dpi,
+                white_bg=white_bg,
+                annotate=annotate,
+                title=f"MSD 扩散演化叠加图 · {self._model_name}",
+            )
+            exported += 1
+        if mode_idx in (1, 2):
+            for entry in entries:
+                sname = sample_display_name(entry[0].path)
+                self._render_to_file(
+                    out_dir / f"MSD_{sname}_{self._model_name}_{dpi}dpi.png",
+                    [entry],
+                    dpi=dpi,
+                    white_bg=white_bg,
+                    annotate=annotate,
+                    title=f"{sname} · MSD ({self._model_name})",
+                )
+                exported += 1
+        self.fit_status_lbl.setText(f"已导出 {exported} 张 {dpi} DPI 科研图件至 {out_dir.name}")
