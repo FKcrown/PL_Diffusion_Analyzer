@@ -56,6 +56,7 @@ from qfluentwidgets import (
     TableWidget,
     TextEdit,
     TogglePushButton,
+    ToolButton,
     qconfig,
 )
 
@@ -679,19 +680,6 @@ class PreviewExportPage(QWidget):
         center_layout.setContentsMargins(4, 0, 4, 0)
         center_layout.setSpacing(10)
 
-        # Non-blocking completion toast banner
-        self.toast_bar = QFrame()
-        self.toast_bar.setObjectName("subPanel")
-        toast_layout = QHBoxLayout(self.toast_bar)
-        toast_layout.setContentsMargins(12, 7, 10, 7)
-        self.toast_label = BodyLabel("")
-        self.toast_goto_btn = PrimaryPushButton("查看导出结果")
-        self.toast_goto_btn.clicked.connect(self.goto_exports_requested.emit)
-        toast_layout.addWidget(self.toast_label, 1)
-        toast_layout.addWidget(self.toast_goto_btn)
-        self.toast_bar.hide()
-        center_layout.addWidget(self.toast_bar)
-
         self.heatmap_card = self._build_heatmap_card()
         self.profile_card = self._build_profile_card()
         center_layout.addWidget(self.heatmap_card, 3)
@@ -704,6 +692,7 @@ class PreviewExportPage(QWidget):
         right_scroll.setFrameShape(QFrame.NoFrame)
         right_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         right_scroll.setMinimumWidth(335)
+        right_scroll.setMaximumWidth(400)
 
         right_inner = QWidget()
         right_inner.setObjectName("transparentHost")
@@ -901,13 +890,15 @@ class PreviewExportPage(QWidget):
         s_layout.setContentsMargins(10, 5, 10, 5)
         s_layout.setSpacing(8)
         s_layout.addWidget(CaptionLabel("预览时刻"))
-        self.time_prev_btn = PushButton("◀")
-        self.time_prev_btn.setFixedSize(28, 26)
+        self.time_prev_btn = ToolButton(FluentIcon.CARE_LEFT_SOLID)
+        self.time_prev_btn.setFixedSize(30, 30)
+        self.time_prev_btn.setToolTip("上一帧")
         self.time_slider = Slider(Qt.Horizontal)
         self.time_slider.setRange(-6, 100)  # ticks in units of step_ns relative to peak
         self.time_slider.setValue(0)
-        self.time_next_btn = PushButton("▶")
-        self.time_next_btn.setFixedSize(28, 26)
+        self.time_next_btn = ToolButton(FluentIcon.CARE_RIGHT_SOLID)
+        self.time_next_btn.setFixedSize(30, 30)
+        self.time_next_btn.setToolTip("下一帧")
         self.scrubber_readout = CaptionLabel("- ns (Δt = 0.00 ns)")
         self.scrubber_readout.setStyleSheet("font-family: 'Cascadia Mono', Consolas, monospace;")
         self.scrubber_readout.setMinimumWidth(165)
@@ -1002,6 +993,7 @@ class PreviewExportPage(QWidget):
         self.lx2_spin = DoubleSpinBox()
         self.ly2_spin = DoubleSpinBox()
         for sp, val in ((self.lx1_spin, 68.0), (self.ly1_spin, 80.0), (self.lx2_spin, 178.0), (self.ly2_spin, 180.0)):
+            sp.setMinimumWidth(0)
             sp.setRange(0.0, 2048.0)
             sp.setDecimals(1)
             sp.setValue(val)
@@ -1009,6 +1001,8 @@ class PreviewExportPage(QWidget):
         sg.addWidget(self.lx2_spin, 1, 2)
         sg.addWidget(self.ly1_spin, 2, 1)
         sg.addWidget(self.ly2_spin, 2, 2)
+        sg.setColumnStretch(1, 1)
+        sg.setColumnStretch(2, 1)
         self.extend_boundary_chk = CheckBox("延伸至图像边界")
         sg.addWidget(self.extend_boundary_chk, 3, 0, 1, 3)
         layout.addWidget(self.seg_panel)
@@ -1063,9 +1057,11 @@ class PreviewExportPage(QWidget):
 
         w_form = QFormLayout()
         self.line_width_spin = SpinBox()
+        self.line_width_spin.setMinimumWidth(0)
         self.line_width_spin.setRange(1, 64)
         self.line_width_spin.setValue(5)
         self.line_export_mode_combo = ComboBox()
+        self.line_export_mode_combo.setMinimumWidth(0)
         self.line_export_mode_combo.addItems(["沿线平均值", "全量网格"])
         w_form.addRow("采样线宽 (px)", self.line_width_spin)
         w_form.addRow("导出方式", self.line_export_mode_combo)
@@ -1230,6 +1226,22 @@ class PreviewExportPage(QWidget):
         bb_layout.addWidget(self.batch_progress_bar)
         self.batch_banner.hide()
         layout.addWidget(self.batch_banner)
+
+        # Inline completion result card right beneath export button
+        self.toast_bar = QFrame(card)
+        self.toast_bar.setObjectName("subPanel")
+        toast_layout = QVBoxLayout(self.toast_bar)
+        toast_layout.setContentsMargins(10, 8, 10, 8)
+        toast_layout.setSpacing(6)
+        self.toast_label = CaptionLabel("", self.toast_bar)
+        self.toast_label.setWordWrap(True)
+        self.toast_goto_btn = PrimaryPushButton("查看导出结果", self.toast_bar)
+        self.toast_goto_btn.setIcon(FluentIcon.DOCUMENT)
+        self.toast_goto_btn.clicked.connect(self.goto_exports_requested.emit)
+        toast_layout.addWidget(self.toast_label)
+        toast_layout.addWidget(self.toast_goto_btn)
+        self.toast_bar.hide()
+        layout.addWidget(self.toast_bar)
 
         self.pixel_um_spin.valueChanged.connect(lambda _: self._redraw_profile())
         self.start_batch_btn.clicked.connect(self._start_batch_export)

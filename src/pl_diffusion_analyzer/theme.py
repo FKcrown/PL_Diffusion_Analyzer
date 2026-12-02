@@ -23,7 +23,7 @@ TRACK_CYAN_HEX = "#0284c7"
 TRACK_CYAN_DARK_HEX = "#38bdf8"
 
 ACCENT_PRESETS: tuple[tuple[str, str], ...] = (
-    ("翡翠绿（默认）", "#25e69f"),
+    ("翡翠绿", "#25e69f"),
     ("海湾青", "#009faa"),
     ("天际蓝", "#0078d4"),
     ("琥珀金", "#f59e0b"),

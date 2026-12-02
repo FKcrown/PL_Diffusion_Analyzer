@@ -8,7 +8,7 @@ import sys
 from pathlib import Path
 
 from PySide6.QtCore import Qt, QTimer
-from PySide6.QtGui import QColor, QDragEnterEvent, QDropEvent, QIcon, QPalette
+from PySide6.QtGui import QColor, QDragEnterEvent, QDropEvent, QFont, QIcon, QPainter, QPixmap
 from PySide6.QtWidgets import (
     QApplication,
     QHBoxLayout,
@@ -65,6 +65,18 @@ def _load_app_icon() -> QIcon:
         if p.exists():
             return QIcon(str(p))
     return QIcon()
+
+
+def _color_dot_icon(color_hex: str) -> QIcon:
+    pm = QPixmap(14, 14)
+    pm.fill(Qt.transparent)
+    p = QPainter(pm)
+    p.setRenderHint(QPainter.Antialiasing)
+    p.setPen(Qt.NoPen)
+    p.setBrush(QColor(color_hex))
+    p.drawEllipse(1, 1, 12, 12)
+    p.end()
+    return QIcon(pm)
 
 
 class _SettingRowCard(SimpleCardWidget):
@@ -127,14 +139,14 @@ class SettingsPage(QScrollArea):
         lay.addWidget(c_theme)
 
         self.accent_combo = ComboBox(host)
-        for label, _ in ACCENT_PRESETS:
-            self.accent_combo.addItem(label)
+        for label, hex_val in ACCENT_PRESETS:
+            self.accent_combo.addItem(label, icon=_color_dot_icon(hex_val))
         self.accent_combo.setFixedWidth(160)
         self.accent_combo.currentIndexChanged.connect(self._on_accent_changed)
         c_accent = _SettingRowCard(
             FluentIcon.PALETTE,
             "主题强调色",
-            "自定义主按钮、选中状态、滑块及高光提示的强调色（默认翡翠绿）",
+            "自定义主按钮、选中状态、滑块及高光提示的强调色",
             self.accent_combo,
             host,
         )
@@ -213,15 +225,12 @@ class MainWindow(MSFluentWindow):
         self.setAcceptDrops(True)
 
         self._theme_mode = "auto"  # 'auto' | 'light' | 'dark'
+        self._material_idx = 0  # 0=Mica, 1=Mica Alt, 2=Acrylic, 3=Solid
         self._counts = [0, 0, 0]
         self._nav_badges: dict[int, InfoBadge] = {}
 
         # Enable Windows 11 Mica translucency in interactive mode
-        if not self._is_headless():
-            try:
-                self.setMicaEffectEnabled(True)
-            except Exception:
-                pass
+        self.set_window_material(0)
 
         # ---- 3 Primary Pages + WinUI 3 Settings Page ----
         self.preview_page = PreviewExportPage(parent=self)
@@ -397,41 +406,36 @@ class MainWindow(MSFluentWindow):
         QTimer.singleShot(0, self._apply_theme_to_tree)
 
     def set_window_material(self, mode_idx: int) -> None:
-        if self._is_headless():
+        self._material_idx = int(mode_idx)
+        if self._is_headless() or sys.platform != "win32":
             return
         try:
+            hwnd = self.winId()
+            dark = isDarkTheme()
+            self.windowEffect.removeBackgroundEffect(hwnd)
             if mode_idx == 0:  # Mica
-                self.setMicaEffectEnabled(True)
+                self._isMicaEnabled = True
+                self.windowEffect.setMicaEffect(hwnd, isDarkMode=dark, isAlt=False)
+                self.setBackgroundColor(QColor(0, 0, 0, 0))
             elif mode_idx == 1:  # Mica Alt
-                self.setMicaEffectEnabled(False)
-                self.windowEffect.setMicaEffect(self.winId(), isDarkMode=isDarkTheme(), isAlt=True)
+                self._isMicaEnabled = True
+                self.windowEffect.setMicaEffect(hwnd, isDarkMode=dark, isAlt=True)
+                self.setBackgroundColor(QColor(0, 0, 0, 0))
             elif mode_idx == 2:  # Acrylic
-                self.setMicaEffectEnabled(False)
-                tint = "202020CC" if isDarkTheme() else "F3F4F6CC"
-                self.windowEffect.setAcrylicEffect(self.winId(), gradientColor=tint)
+                self._isMicaEnabled = True
+                tint = "202020B8" if dark else "F3F4F6B8"
+                self.windowEffect.setAcrylicEffect(hwnd, gradientColor=tint)
+                self.setBackgroundColor(QColor(0, 0, 0, 0))
             else:  # Solid
-                self.setMicaEffectEnabled(False)
-                self.windowEffect.removeBackgroundEffect(self.winId())
+                self._isMicaEnabled = False
+                self.setBackgroundColor(self._normalBackgroundColor())
+            self.update()
         except Exception:
             pass
 
     def _apply_theme_to_tree(self) -> None:
         pal = current_palette()
-        accent = get_accent_hex()
-        app = QApplication.instance()
-        if app is not None:
-            qpal = QPalette()
-            qpal.setColor(QPalette.Window, QColor(pal.mica_bg))
-            qpal.setColor(QPalette.WindowText, QColor(pal.text))
-            qpal.setColor(QPalette.Base, QColor(pal.canvas_bg))
-            qpal.setColor(QPalette.AlternateBase, QColor(pal.subtle_bg))
-            qpal.setColor(QPalette.Text, QColor(pal.text))
-            qpal.setColor(QPalette.Button, QColor(pal.canvas_bg))
-            qpal.setColor(QPalette.ButtonText, QColor(pal.text))
-            qpal.setColor(QPalette.Highlight, QColor(accent))
-            qpal.setColor(QPalette.HighlightedText, QColor("#111827"))
-            app.setPalette(qpal)
-
+        self.set_window_material(self._material_idx)
         css = root_qss(pal)
         for page in self._pages:
             page.setStyleSheet(css)
@@ -492,7 +496,12 @@ def main(argv: list[str] | None = None) -> int:
     app = QApplication.instance()
     owns_app = app is None
     if app is None:
+        QApplication.setHighDpiScaleFactorRoundingPolicy(Qt.HighDpiScaleFactorRoundingPolicy.PassThrough)
         app = QApplication(argv if argv is not None else sys.argv)
+    font = QFont("Microsoft YaHei UI", 9)
+    font.setStyleStrategy(QFont.PreferAntialias)
+    font.setHintingPreference(QFont.PreferNoHinting)
+    app.setFont(font)
     app.setApplicationName(APP_NAME)
     app.setOrganizationName("OptoCode")
     app.setWindowIcon(_load_app_icon())
