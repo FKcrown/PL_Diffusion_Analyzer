@@ -3,7 +3,11 @@
 from __future__ import annotations
 
 import csv
+import json
 import math
+import shutil
+import sys
+import tempfile
 import threading
 import time
 from pathlib import Path
@@ -12,7 +16,7 @@ from typing import Callable
 import numpy as np
 from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg as FigureCanvas
 from matplotlib.figure import Figure
-from PySide6.QtCore import QObject, Qt, QThread, Signal, Slot
+from PySide6.QtCore import QObject, QProcess, QProcessEnvironment, Qt, QThread, Signal, Slot
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
@@ -799,6 +803,11 @@ class MsdAnalysisPage(QWidget):
         self._seg_btns: list[TogglePushButton] = []
         self._fit_thread: QThread | None = None
         self._fit_worker: MsdFitWorker | None = None
+        self._fit_proc: QProcess | None = None
+        self._fit_job_dir: Path | None = None
+        self._fit_pause_flag: Path | None = None
+        self._fit_cancel_flag: Path | None = None
+        self._fit_stdout_buf: str = ""
         self._fit_paused = False
         self._fit_total_files = 0
         self._fit_done_files = 0
@@ -1298,7 +1307,7 @@ class MsdAnalysisPage(QWidget):
         if not self._paths:
             QMessageBox.information(self, "未导入剖面", "请先从“导出结果”页送入剖面 CSV，或点击“导入剖面 CSV”。")
             return
-        if self._fit_thread is not None:
+        if self._fit_proc is not None or self._fit_thread is not None:
             return
         pending = [p for p in self._paths if (p, self._model_name) not in self._series_cache]
         if not pending:
@@ -1313,43 +1322,115 @@ class MsdAnalysisPage(QWidget):
         self._fit_paused = False
         self._fit_total_files = len(pending)
         self._fit_done_files = 0
+        self._fit_stdout_buf = ""
         self.overall_fit_lbl.setText(f"总进度：0 / {self._fit_total_files} 份样品")
         self.overall_fit_bar.setValue(0)
-        self.current_fit_lbl.setText(f"当前样品：{sample_display_name(pending[0])} (初始化 Origin...)")
+        self.current_fit_lbl.setText(f"当前样品：{sample_display_name(pending[0])} (正在启动独立 Origin 进程...)")
         self.current_fit_bar.setValue(0)
         self.fit_progress_box.show()
         for p in pending:
             self._fit_status_map[(p, self._model_name)] = ("排队中", "")
         self._rebuild_fit_queue_table()
-        self.fit_status_lbl.setText(f"正在后台执行 {self._model_name} 拟合 (0/{len(pending)})，首份完成后即可交互预览")
-        self._fit_thread = QThread(self)
-        self._fit_worker = MsdFitWorker(pending, self._model_name)
-        self._fit_worker.moveToThread(self._fit_thread)
-        self._fit_thread.started.connect(self._fit_worker.run)
-        self._fit_worker.series_ready.connect(self._on_series_ready)
-        self._fit_worker.progress.connect(self._on_fit_progress)
-        self._fit_worker.error.connect(self._on_fit_error)
-        self._fit_worker.finished.connect(self._on_fit_finished)
-        self._fit_thread.start()
+        self.fit_status_lbl.setText(f"已在独立后台进程执行 {self._model_name} 拟合 (0/{len(pending)})，界面全程可流畅操作")
+
+        # Launch OriginPro in an isolated child process so COM/GIL never blocks the PySide6 UI
+        job_dir = Path(tempfile.mkdtemp(prefix="pl_msd_fit_"))
+        self._fit_job_dir = job_dir
+        self._fit_pause_flag = job_dir / "pause.flag"
+        self._fit_cancel_flag = job_dir / "cancel.flag"
+        job_file = job_dir / "job.json"
+        job_file.write_text(
+            json.dumps(
+                {
+                    "paths": [str(p) for p in pending],
+                    "model_name": self._model_name,
+                    "pause_flag": str(self._fit_pause_flag),
+                    "cancel_flag": str(self._fit_cancel_flag),
+                },
+                ensure_ascii=False,
+            ),
+            encoding="utf-8",
+        )
+
+        proc = QProcess(self)
+        self._fit_proc = proc
+        env = QProcessEnvironment.systemEnvironment()
+        env.insert("PYTHONUNBUFFERED", "1")
+        src_dir = str(Path(__file__).resolve().parent.parent)
+        existing_pp = env.value("PYTHONPATH", "")
+        if src_dir not in existing_pp:
+            env.insert("PYTHONPATH", f"{src_dir};{existing_pp}" if existing_pp else src_dir)
+        proc.setProcessEnvironment(env)
+        proc.readyReadStandardOutput.connect(self._on_fit_proc_stdout)
+        proc.finished.connect(lambda *_: self._on_fit_finished())
+
+        if getattr(sys, "frozen", False):
+            proc.start(sys.executable, ["--msd-fit-worker", str(job_file)])
+        else:
+            proc.start(sys.executable, ["-m", "pl_diffusion_analyzer.msd_worker", str(job_file)])
+
+    def _on_fit_proc_stdout(self) -> None:
+        if self._fit_proc is None:
+            return
+        chunk = bytes(self._fit_proc.readAllStandardOutput()).decode("utf-8", errors="replace")
+        self._fit_stdout_buf += chunk
+        while "\n" in self._fit_stdout_buf:
+            line, self._fit_stdout_buf = self._fit_stdout_buf.split("\n", 1)
+            line = line.strip()
+            if not line or not line.startswith("{"):
+                continue
+            try:
+                msg = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            mtype = msg.get("type")
+            if mtype == "progress":
+                self._on_fit_progress(Path(msg["path"]), int(msg["done"]), int(msg["total"]))
+            elif mtype == "series":
+                s = MsdSeries(
+                    path=Path(msg["path"]),
+                    time_ns=np.asarray(msg["time_ns"], dtype=float),
+                    msd_um2=np.asarray(msg["msd_um2"], dtype=float),
+                    baseline_ns=float(msg["baseline_ns"]),
+                )
+                self._on_series_ready(s)
+            elif mtype == "error":
+                self._on_fit_error(Path(msg.get("path") or "."), str(msg.get("message", "")))
+
+    def shutdown_worker(self) -> None:
+        if self._fit_cancel_flag is not None:
+            try:
+                self._fit_cancel_flag.write_text("1", encoding="utf-8")
+            except Exception:
+                pass
+        if self._fit_proc is not None:
+            self._fit_proc.terminate()
+            self._fit_proc.waitForFinished(1200)
+            if self._fit_proc.state() != QProcess.NotRunning:
+                self._fit_proc.kill()
+            self._fit_proc = None
 
     def _toggle_pause_fit(self) -> None:
-        if self._fit_worker is None:
+        if self._fit_proc is None or self._fit_pause_flag is None:
             return
         self._fit_paused = not self._fit_paused
-        self._fit_worker.set_paused(self._fit_paused)
-        self.pause_fit_btn.setText("继续" if self._fit_paused else "暂停")
         if self._fit_paused:
+            self._fit_pause_flag.write_text("1", encoding="utf-8")
+            self.pause_fit_btn.setText("继续")
             self.fit_status_lbl.setText("拟合已暂停，点击“继续”恢复后台计算")
         else:
+            self._fit_pause_flag.unlink(missing_ok=True)
+            self.pause_fit_btn.setText("暂停")
             self.fit_status_lbl.setText("已恢复后台 Origin 拟合...")
 
     def _stop_origin_fit(self) -> None:
-        if self._fit_worker is None:
-            return
-        self._fit_worker.cancel()
+        if self._fit_cancel_flag is not None:
+            self._fit_cancel_flag.write_text("1", encoding="utf-8")
+        if self._fit_pause_flag is not None:
+            self._fit_pause_flag.unlink(missing_ok=True)
         self.pause_fit_btn.setEnabled(False)
         self.stop_fit_btn.setEnabled(False)
-        self.fit_status_lbl.setText("正在安全停止拟合任务...")
+        self.fit_status_lbl.setText("正在安全停止独立拟合进程...")
 
     def _update_queue_cell(self, path: Path, status_text: str, tip: str = "") -> None:
         try:
@@ -1407,6 +1488,15 @@ class MsdAnalysisPage(QWidget):
             self.fit_queue_table.setItem(r, 2, st_it)
 
     def _on_fit_finished(self) -> None:
+        if self._fit_proc is not None:
+            self._on_fit_proc_stdout()
+            self._fit_proc.deleteLater()
+            self._fit_proc = None
+        if self._fit_job_dir is not None:
+            shutil.rmtree(self._fit_job_dir, ignore_errors=True)
+            self._fit_job_dir = None
+            self._fit_pause_flag = None
+            self._fit_cancel_flag = None
         if self._fit_thread is not None:
             self._fit_thread.quit()
             self._fit_thread.wait(2000)
@@ -1740,6 +1830,14 @@ class MsdAnalysisPage(QWidget):
             intv = self._intervals[self._drag_interval_idx]
             intv.start_ns = round(new_lo, 3)
             intv.end_ns = round(new_hi, 3)
+            if 0 <= self._drag_interval_idx < len(self._interval_cards):
+                card = self._interval_cards[self._drag_interval_idx]
+                card.start_spin.blockSignals(True)
+                card.end_spin.blockSignals(True)
+                card.start_spin.setValue(intv.start_ns)
+                card.end_spin.setValue(intv.end_ns)
+                card.start_spin.blockSignals(False)
+                card.end_spin.blockSignals(False)
             self._redraw_chart()
 
     def _on_canvas_release(self, event) -> None:

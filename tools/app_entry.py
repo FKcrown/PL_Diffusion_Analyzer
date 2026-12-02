@@ -52,6 +52,10 @@ def _run_package_smoke() -> int:
 
 
 def main() -> int:
+    if len(sys.argv) >= 3 and sys.argv[1] == "--msd-fit-worker":
+        from pl_diffusion_analyzer.msd_worker import run_job_file
+
+        return run_job_file(Path(sys.argv[2]))
     if os.environ.get("PL_DIFFUSION_PACKAGE_SMOKE") == "1":
         return _run_package_smoke()
     from pl_diffusion_analyzer.gui import main as gui_main

@@ -13,6 +13,7 @@ import numpy as np
 from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg as FigureCanvas
 from matplotlib.colors import LinearSegmentedColormap
 from matplotlib.figure import Figure
+from mpl_toolkits.axes_grid1 import make_axes_locatable
 from PySide6.QtCore import QObject, Qt, QThread, QTimer, Signal, Slot
 from PySide6.QtGui import QIntValidator
 from PySide6.QtWidgets import (
@@ -56,10 +57,10 @@ from qfluentwidgets import (
     qconfig,
 )
 
-from .batch import BatchConfig, BatchItemStatus, BatchResult, BatchService, PreviewFrame
+from .batch import BatchConfig, BatchItemStatus, BatchResult, BatchService, PreviewFrame, _spatial_bin_image
 from .data_source import load_pl_cube, scan_supported_files
 from .line_profile import LineProfile
-from .reader import find_peak_time_window
+from .reader import find_peak_time_window, find_peak_time_window_from_cube
 from .sdt_export import SdtOptions, convert_sdt
 from .theme import (
     ACCENT_HEX,
@@ -181,6 +182,64 @@ class _PeakLoadWorker(QObject):
             self.failed.emit(self._gen, self._path, str(exc))
         finally:
             self.finished.emit(self._gen)
+
+
+class _PrefetchPeakWorker(QObject):
+    """Silently prefetches peak time + 2D peak frame (~256 KB/file) for queued files without evicting active cube cache."""
+
+    prefetched = Signal(object, float, object, object)  # path, peak_t, frame, cache_key
+    finished = Signal()
+
+    def __init__(self, paths: list[Path], cfg: BatchConfig) -> None:
+        super().__init__()
+        self._paths = list(paths)
+        self._cfg = cfg
+        self._cancelled = False
+
+    def cancel(self) -> None:
+        self._cancelled = True
+
+    @Slot()
+    def run(self) -> None:
+        try:
+            radius = max(0, int(self._cfg.bin_pix2) - 1)
+            for path in self._paths:
+                if self._cancelled:
+                    break
+                try:
+                    pl_cube = load_pl_cube(path, use_cache=False)
+                    peak = find_peak_time_window_from_cube(
+                        pl_cube.cube,
+                        pl_cube.header,
+                        window_channels=1,
+                        metric="max_pixel",
+                        spatial_radius=radius,
+                        time_step_ns=self._cfg.step_ns,
+                        display_channel_offset=self._cfg.display_channel_offset,
+                    )
+                    peak_t = float(peak.display_time_ns)
+                    ch = min(max(int(peak.start_channel), 0), pl_cube.header.time_channels - 1)
+                    img = _spatial_bin_image(pl_cube.cube[:, :, ch], radius)
+                    py, px = np.unravel_index(int(np.argmax(img)), img.shape)
+                    frame = PreviewFrame(
+                        input_path=path,
+                        image=img,
+                        selected_time_ns=peak_t,
+                        peak_x=int(px),
+                        peak_y=int(py),
+                        peak_value=int(img[py, px]),
+                        width_pixels=int(pl_cube.header.pixels_per_line),
+                        height_pixels=int(pl_cube.header.lines),
+                        time_channels=int(pl_cube.header.time_channels),
+                    )
+                    del pl_cube
+                    ck = (path, self._cfg.bin_pix2, round(self._cfg.step_ns, 6), self._cfg.display_channel_offset)
+                    if not self._cancelled:
+                        self.prefetched.emit(path, peak_t, frame, ck)
+                except Exception:
+                    continue
+        finally:
+            self.finished.emit()
 
 
 class PlImageCanvas(FigureCanvas):
@@ -314,7 +373,7 @@ class PlImageCanvas(FigureCanvas):
         self.figure.clear()
         self.figure.patch.set_facecolor(pal.canvas_bg)
         ax = self.figure.add_subplot(111)
-        self.figure.subplots_adjust(left=0.06, right=0.92, top=0.89, bottom=0.13)
+        self.figure.subplots_adjust(left=0.08, right=0.88, top=0.89, bottom=0.13)
         ax.set_facecolor("#000000")
         ax.set_anchor("C")
         self._ax = ax
@@ -358,7 +417,9 @@ class PlImageCanvas(FigureCanvas):
         for sp in ax.spines.values():
             sp.set_color(pal.canvas_grid)
 
-        cb = self.figure.colorbar(im, ax=ax, fraction=0.045, pad=0.03)
+        divider = make_axes_locatable(ax)
+        cax = divider.append_axes("right", size="4.8%", pad=0.10)
+        cb = self.figure.colorbar(im, cax=cax)
         cb.set_ticks([vmin, vmax] if vmax > vmin else [vmin])
         cb.set_ticklabels([f"Min {vmin}", f"Max {vmax}"] if vmax > vmin else [f"{vmin}"])
         cb.ax.tick_params(colors=pal.canvas_fg, labelsize=8)
@@ -564,6 +625,8 @@ class PreviewExportPage(QWidget):
         self._sdt_worker: SdtConvertWorker | None = None
         self._peak_thread: QThread | None = None
         self._peak_worker: _PeakLoadWorker | None = None
+        self._prefetch_thread: QThread | None = None
+        self._prefetch_worker: _PrefetchPeakWorker | None = None
         self._load_gen: int = 0
         self._peak_cache: dict[tuple[Path, int, float, int], tuple[float, PreviewFrame]] = {}
         self._frame_cache: OrderedDict[tuple[Path, float, int, float], PreviewFrame] = OrderedDict()
@@ -1457,6 +1520,48 @@ class PreviewExportPage(QWidget):
         fkey = (path, round(peak_t, 4), cfg.bin_pix2, round(cfg.step_ns, 6))
         self._frame_cache[fkey] = frame
         self._apply_frame(frame, cfg, is_peak=True)
+        self._schedule_background_prefetch(cfg)
+
+    def _stop_prefetch(self) -> None:
+        if self._prefetch_worker is not None:
+            self._prefetch_worker.cancel()
+
+    def _schedule_background_prefetch(self, cfg: BatchConfig) -> None:
+        plat = os.environ.get("QT_QPA_PLATFORM", "").strip().lower()
+        if plat in ("offscreen", "minimal"):
+            return
+        if self._prefetch_thread is not None or self._worker_thread is not None:
+            return
+        uncached = [
+            p for p in self.files
+            if p != self._active_path
+            and (p, cfg.bin_pix2, round(cfg.step_ns, 6), cfg.display_channel_offset) not in self._peak_cache
+        ]
+        if not uncached:
+            return
+        thread = QThread(self)
+        worker = _PrefetchPeakWorker(uncached, cfg)
+        self._prefetch_thread = thread
+        self._prefetch_worker = worker
+        worker.moveToThread(thread)
+        thread.started.connect(worker.run)
+        worker.prefetched.connect(self._on_prefetched_peak)
+        worker.finished.connect(thread.quit)
+        worker.finished.connect(worker.deleteLater)
+        thread.finished.connect(self._on_prefetch_finished)
+        thread.finished.connect(thread.deleteLater)
+        thread.start()
+
+    def _on_prefetched_peak(self, path: Path, peak_t: float, frame: PreviewFrame, cache_key: tuple) -> None:
+        self._peak_cache[cache_key] = (peak_t, frame)
+        fkey = (path, round(peak_t, 4), cache_key[1], cache_key[2])
+        self._frame_cache[fkey] = frame
+        while len(self._frame_cache) > 96:
+            self._frame_cache.popitem(last=False)
+
+    def _on_prefetch_finished(self) -> None:
+        self._prefetch_thread = None
+        self._prefetch_worker = None
 
     def _snap_peak_position(self) -> None:
         if self._current_frame is None:
@@ -1765,6 +1870,7 @@ class PreviewExportPage(QWidget):
             return
         if self._worker_thread is not None:
             return
+        self._stop_prefetch()
         cfg = self._config()
         self.toast_bar.hide()
         self._batch_total = len(targets)

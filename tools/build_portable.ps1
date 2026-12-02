@@ -33,6 +33,7 @@ $HiddenImports = @(
     "pl_diffusion_analyzer.line_profile",
     "pl_diffusion_analyzer.msd",
     "pl_diffusion_analyzer.msd_pages",
+    "pl_diffusion_analyzer.msd_worker",
     "pl_diffusion_analyzer.preview_page",
     "pl_diffusion_analyzer.profiles",
     "pl_diffusion_analyzer.reader",

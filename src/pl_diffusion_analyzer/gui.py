@@ -332,6 +332,8 @@ class MainWindow(QMainWindow):
         event.acceptProposedAction()
 
     def closeEvent(self, event) -> None:
+        self.preview_page._stop_prefetch()
+        self.msd_page.shutdown_worker()
         if self._theme_listener is not None:
             self._theme_listener.terminate()
             self._theme_listener.deleteLater()
