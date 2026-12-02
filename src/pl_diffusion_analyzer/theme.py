@@ -8,10 +8,12 @@ minimalist WinUI 3 scrollbars, and high-contrast transparent Matplotlib axes.
 from __future__ import annotations
 
 from dataclasses import dataclass
+import os
 from typing import Any, Iterable
 
+from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor
-from qfluentwidgets import isDarkTheme
+from qfluentwidgets import InfoBar, InfoBarPosition, isDarkTheme
 
 
 ACCENT_HEX = "#25e69f"
@@ -92,7 +94,7 @@ def _make_palette(mode: str) -> ThemePalette:
             caption="#9aa3af",
             accent_ink=_CURRENT_ACCENT,
             accent_soft=accent_soft,
-            canvas_bg="#1c1f24",
+            canvas_bg="#272b30",
             canvas_fg="#e8edf5",
             canvas_spine="#8f9bad",
             canvas_grid="#4f5868",
@@ -119,7 +121,7 @@ def _make_palette(mode: str) -> ThemePalette:
         caption="#667085",
         accent_ink=c.darker(140).name(),
         accent_soft=accent_soft,
-        canvas_bg="#ffffff",
+        canvas_bg="#fbfcfe",
         canvas_fg="#1f2328",
         canvas_spine="#475467",
         canvas_grid="#cfd8e3",
@@ -253,11 +255,39 @@ def segment_button_qss(pal: ThemePalette) -> str:
 
 
 def apply_toggle_accent(buttons: Iterable[Any], pal: ThemePalette | None = None) -> None:
-    """Clear custom QSS so native qfluentwidgets TogglePushButton uses the live WinUI 3 accent color."""
+    """No-op: preserve qfluentwidgets native 7.7 KB WinUI 3 button stylesheet intact."""
     for btn in buttons:
-        if btn.styleSheet():
-            btn.setStyleSheet("")
         btn.update()
+
+
+def show_toast(
+    parent: Any,
+    title: str,
+    content: str,
+    *,
+    level: str = "info",
+    duration: int = 3500,
+) -> None:
+    """Show a non-blocking WinUI 3 InfoBar toast at the top-right of the main window."""
+    plat = os.environ.get("QT_QPA_PLATFORM", "").strip().lower()
+    if plat in ("offscreen", "minimal") or os.environ.get("PL_DIFFUSION_PACKAGE_SMOKE") == "1":
+        return
+    host = parent.window() if parent is not None and hasattr(parent, "window") else parent
+    fn_map = {
+        "success": InfoBar.success,
+        "warning": InfoBar.warning,
+        "error": InfoBar.error,
+    }
+    fn = fn_map.get(level, InfoBar.info)
+    fn(
+        title=title,
+        content=content,
+        orient=Qt.Horizontal,
+        isClosable=True,
+        position=InfoBarPosition.TOP_RIGHT,
+        duration=duration,
+        parent=host,
+    )
 
 
 def primary_accent_qss() -> str:

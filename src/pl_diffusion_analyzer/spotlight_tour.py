@@ -107,9 +107,6 @@ class SpotlightTourOverlay(QWidget):
         self._badge.setStyleSheet(pill_badge_qss(pal, kind="accent"))
         self._title.setStyleSheet(f"color: {pal.text}; font-size: 14px; font-weight: 700; background: transparent;")
         self._desc.setStyleSheet(f"color: {pal.text_secondary}; font-size: 12.5px; background: transparent;")
-        self._next_btn.setStyleSheet("")
-        self._prev_btn.setStyleSheet("")
-        self._skip_btn.setStyleSheet("")
 
     def start(self, index: int = 0) -> None:
         if not self._steps:

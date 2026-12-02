@@ -71,7 +71,7 @@ from .theme import (
     current_palette,
     get_accent_hex,
     pill_badge_qss,
-    primary_accent_qss,
+    show_toast,
 )
 
 EMERALD_CMAP = LinearSegmentedColormap.from_list("emerald_pl", ["#000000", "#004d24", "#16c987", "#9effd6"])
@@ -293,17 +293,18 @@ class PlImageCanvas(FigureCanvas):
         self._title_obj = None
         self._fast_meta = None
         pal = current_palette(qconfig.theme)
-        self.setAttribute(Qt.WA_TranslucentBackground, True)
-        self.setStyleSheet("background: transparent;")
+        self.setAttribute(Qt.WA_TranslucentBackground, False)
+        self.setStyleSheet(f"background-color: {pal.canvas_bg};")
         self.figure.clear()
-        self.figure.patch.set_facecolor("none")
+        self.figure.patch.set_facecolor(pal.canvas_bg)
         ax = self.figure.add_subplot(111)
-        ax.set_facecolor("none")
-        ax.set_title(message, fontfamily=self._chart_font, color=pal.caption, fontsize=11)
-        ax.set_xticks([])
-        ax.set_yticks([])
-        for sp in ax.spines.values():
-            sp.set_color(pal.canvas_grid)
+        ax.set_facecolor(pal.canvas_bg)
+        ax.set_axis_off()
+        ax.text(
+            0.5, 0.5, message,
+            transform=ax.transAxes, ha="center", va="center",
+            fontfamily=self._chart_font, color=pal.caption, fontsize=11,
+        )
         self._ax = None
         self.draw_idle()
 
@@ -346,8 +347,8 @@ class PlImageCanvas(FigureCanvas):
         if self._preview is None:
             return
         pal = current_palette(qconfig.theme)
-        self.setAttribute(Qt.WA_TranslucentBackground, True)
-        self.setStyleSheet("background: transparent;")
+        self.setAttribute(Qt.WA_TranslucentBackground, False)
+        self.setStyleSheet(f"background-color: {pal.canvas_bg};")
         img = self._preview.image
         vmin = int(np.min(img)) if img.size else 0
         vmax = int(np.max(img)) if img.size else 0
@@ -375,7 +376,7 @@ class PlImageCanvas(FigureCanvas):
             return
 
         self.figure.clear()
-        self.figure.patch.set_facecolor("none")
+        self.figure.patch.set_facecolor(pal.canvas_bg)
         ax = self.figure.add_subplot(111)
         self.figure.subplots_adjust(left=0.08, right=0.88, top=0.89, bottom=0.13)
         ax.set_facecolor("#000000")
@@ -526,17 +527,18 @@ class Profile1DCanvas(FigureCanvas):
     def clear_plot(self, message: str = "空间剖面预览") -> None:
         self._last_args = None
         pal = current_palette(qconfig.theme)
-        self.setAttribute(Qt.WA_TranslucentBackground, True)
-        self.setStyleSheet("background: transparent;")
+        self.setAttribute(Qt.WA_TranslucentBackground, False)
+        self.setStyleSheet(f"background-color: {pal.canvas_bg};")
         self.figure.clear()
-        self.figure.patch.set_facecolor("none")
+        self.figure.patch.set_facecolor(pal.canvas_bg)
         ax = self.figure.add_subplot(111)
-        ax.set_facecolor("none")
-        ax.set_title(message, fontfamily=self._chart_font, color=pal.caption, fontsize=10)
-        ax.set_xticks([])
-        ax.set_yticks([])
-        for sp in ax.spines.values():
-            sp.set_color(pal.canvas_grid)
+        ax.set_facecolor(pal.canvas_bg)
+        ax.set_axis_off()
+        ax.text(
+            0.5, 0.5, message,
+            transform=ax.transAxes, ha="center", va="center",
+            fontfamily=self._chart_font, color=pal.caption, fontsize=10,
+        )
         self.draw_idle()
 
     def draw_profile(
@@ -556,12 +558,12 @@ class Profile1DCanvas(FigureCanvas):
             is_oblique=is_oblique, ref_y=ref_y, show_envelope=show_envelope, cursor_um=cursor_um,
         )
         pal = current_palette(qconfig.theme)
-        self.setAttribute(Qt.WA_TranslucentBackground, True)
-        self.setStyleSheet("background: transparent;")
+        self.setAttribute(Qt.WA_TranslucentBackground, False)
+        self.setStyleSheet(f"background-color: {pal.canvas_bg};")
         self.figure.clear()
-        self.figure.patch.set_facecolor("none")
+        self.figure.patch.set_facecolor(pal.canvas_bg)
         ax = self.figure.add_subplot(111)
-        ax.set_facecolor("none")
+        ax.set_facecolor(pal.canvas_bg)
 
         sigma_est: float | None = None
         if show_envelope and ref_y is not None and len(ref_y) == len(x_um):
@@ -676,27 +678,6 @@ class PreviewExportPage(QWidget):
         center_layout = QVBoxLayout(center_col)
         center_layout.setContentsMargins(4, 0, 4, 0)
         center_layout.setSpacing(10)
-
-        # Prominent batch export progress banner
-        self.batch_banner = QFrame()
-        self.batch_banner.setObjectName("batchBanner")
-        bb_layout = QVBoxLayout(self.batch_banner)
-        bb_layout.setContentsMargins(12, 8, 12, 8)
-        bb_layout.setSpacing(6)
-        bb_top = QHBoxLayout()
-        bb_top.setSpacing(8)
-        self.batch_banner_title = StrongBodyLabel("正在批量导出剖面 CSV...")
-        self.batch_banner_stop_btn = PushButton("停止导出")
-        self.batch_banner_stop_btn.clicked.connect(self._stop_batch_export)
-        bb_top.addWidget(self.batch_banner_title, 1)
-        bb_top.addWidget(self.batch_banner_stop_btn)
-        bb_layout.addLayout(bb_top)
-        self.batch_progress_bar = ProgressBar(self.batch_banner)
-        self.batch_progress_bar.setRange(0, 100)
-        self.batch_progress_bar.setValue(0)
-        bb_layout.addWidget(self.batch_progress_bar)
-        self.batch_banner.hide()
-        center_layout.addWidget(self.batch_banner)
 
         # Non-blocking completion toast banner
         self.toast_bar = QFrame()
@@ -1234,6 +1215,22 @@ class PreviewExportPage(QWidget):
         run_row.addWidget(self.stop_batch_btn, 1)
         layout.addLayout(run_row)
 
+        # Inline batch export progress directly beneath the export button
+        self.batch_banner = QFrame(card)
+        self.batch_banner.setObjectName("batchBanner")
+        bb_layout = QVBoxLayout(self.batch_banner)
+        bb_layout.setContentsMargins(10, 8, 10, 8)
+        bb_layout.setSpacing(5)
+        self.batch_banner_title = CaptionLabel("准备导出...", self.batch_banner)
+        self.batch_banner_title.setWordWrap(True)
+        self.batch_progress_bar = ProgressBar(self.batch_banner)
+        self.batch_progress_bar.setRange(0, 100)
+        self.batch_progress_bar.setValue(0)
+        bb_layout.addWidget(self.batch_banner_title)
+        bb_layout.addWidget(self.batch_progress_bar)
+        self.batch_banner.hide()
+        layout.addWidget(self.batch_banner)
+
         self.pixel_um_spin.valueChanged.connect(lambda _: self._redraw_profile())
         self.start_batch_btn.clicked.connect(self._start_batch_export)
         self.stop_batch_btn.clicked.connect(self._stop_batch_export)
@@ -1245,13 +1242,10 @@ class PreviewExportPage(QWidget):
         for card, border in self._cards:
             card.setStyleSheet(card_qss(pal, highlight_border=border))
         apply_toggle_accent(self._seg_buttons, pal)
-        p_css = primary_accent_qss()
-        for pb in (self.import_files_btn, self.preview_apply_btn, self.start_batch_btn, self.toast_goto_btn):
-            pb.setStyleSheet(p_css)
         self.active_sample_pill.setStyleSheet(pill_badge_qss(pal, kind="accent"))
         self.track_status_pill.setStyleSheet(pill_badge_qss(pal, kind="info"))
         self.batch_banner.setStyleSheet(
-            f"QFrame#batchBanner {{ background-color: {pal.card_bg}; border: 1.5px solid {get_accent_hex()}; border-radius: 8px; }}"
+            f"QFrame#batchBanner {{ background-color: {pal.subtle_bg}; border: 1px solid {get_accent_hex()}; border-radius: 7px; }}"
         )
         self.image_canvas.refresh_theme()
         self.profile_canvas.refresh_theme()
@@ -1357,7 +1351,7 @@ class PreviewExportPage(QWidget):
         if dlg.exec():
             val = bin_spin.value()
             if val > 0 and val % 2 == 0:
-                QMessageBox.warning(self, "参数无效", "空间合并窗口须为 0 或正奇数。")
+                show_toast(self, "参数无效", "空间合并窗口须为 0 或正奇数。", level="warning")
                 return
             self.save_converted_asc = save_chk.isChecked()
             self.save_asc_chk.setChecked(self.save_converted_asc)
@@ -1859,7 +1853,7 @@ class PreviewExportPage(QWidget):
             return
         s_txt = self.int_start_edit.text().strip()
         if not s_txt:
-            QMessageBox.information(self, "缺少时刻", "请输入二维强度导出的起始时刻 (ns)。")
+            show_toast(self, "缺少时刻", "请输入二维强度导出的起始时刻 (ns)。", level="warning")
             return
         try:
             start_ns = float(s_txt)
@@ -1868,7 +1862,7 @@ class PreviewExportPage(QWidget):
             if step_ns is not None and step_ns <= 0:
                 raise ValueError("步长必须大于 0")
         except ValueError:
-            QMessageBox.warning(self, "格式无效", "时刻与步长必须为有效数值。")
+            show_toast(self, "格式无效", "时刻与步长必须为有效数值。", level="warning")
             return
         out, _ = QFileDialog.getSaveFileName(
             self, "导出二维强度 CSV", str(self.csv_directory / f"{self._active_path.stem}_2d_intensity.csv"), "CSV 文件 (*.csv)"
@@ -1895,7 +1889,7 @@ class PreviewExportPage(QWidget):
     def _start_batch_export(self) -> None:
         targets = self._checked_queue_files()
         if not targets:
-            QMessageBox.information(self, "无勾选文件", "请在批处理队列中勾选至少一份样品文件。")
+            show_toast(self, "无勾选文件", "请在批处理队列中勾选至少一份样品文件。", level="warning")
             return
         if self._worker_thread is not None:
             return

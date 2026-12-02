@@ -57,6 +57,7 @@ from qfluentwidgets import (
     SubtitleLabel,
     TableWidget,
     TogglePushButton,
+    TransparentToolButton,
     qconfig,
 )
 
@@ -74,7 +75,7 @@ from .msd import (
     sample_display_name,
     style_for_series,
 )
-from .theme import apply_toggle_accent, card_qss, current_palette, primary_accent_qss, segment_button_qss
+from .theme import apply_toggle_accent, card_qss, current_palette, show_toast
 
 
 def _symbol_glyph(marker: str, hollow: bool) -> str:
@@ -260,9 +261,6 @@ class ExportResultsPage(QWidget):
         pal = current_palette(qconfig.theme)
         for c in self._cards:
             c.setStyleSheet(card_qss(pal))
-        p_css = primary_accent_qss()
-        self.send_msd_btn.setStyleSheet(p_css)
-        self.apply_btn.setStyleSheet(p_css)
         self._redraw()
 
     def set_exported_files(self, paths: list[Path], *, append: bool = False) -> None:
@@ -400,19 +398,20 @@ class ExportResultsPage(QWidget):
 
     def _redraw(self) -> None:
         pal = current_palette(qconfig.theme)
-        self.canvas.setAttribute(Qt.WA_TranslucentBackground, True)
-        self.canvas.setStyleSheet("background: transparent;")
+        self.canvas.setAttribute(Qt.WA_TranslucentBackground, False)
+        self.canvas.setStyleSheet(f"background-color: {pal.canvas_bg};")
         self.figure.clear()
-        self.figure.patch.set_facecolor("none")
+        self.figure.patch.set_facecolor(pal.canvas_bg)
         ax = self.figure.add_subplot(111)
-        ax.set_facecolor("none")
+        ax.set_facecolor(pal.canvas_bg)
 
         if self._active_path is None or not self._active_path.exists():
-            ax.set_title("请选择或导入剖面 CSV 以核查多时刻演化", fontfamily=self._chart_font, color=pal.caption, fontsize=10.5)
-            ax.set_xticks([])
-            ax.set_yticks([])
-            for sp in ax.spines.values():
-                sp.set_color(pal.canvas_grid)
+            ax.set_axis_off()
+            ax.text(
+                0.5, 0.5, "请选择或导入剖面 CSV 以核查多时刻演化",
+                transform=ax.transAxes, ha="center", va="center",
+                fontfamily=self._chart_font, color=pal.caption, fontsize=10.5,
+            )
             self.canvas.draw_idle()
             self.matrix_table.setRowCount(0)
             return
@@ -826,6 +825,7 @@ class MsdAnalysisPage(QWidget):
         self._drag_start_x: float | None = None
         self._drag_span = None
         self._msd_ax = None
+        self._log_warn_dismissed = False
         self._last_fit_rows: list[tuple[str, str, str, int, float, float, float, str]] = []
 
         self._build_ui()
@@ -853,7 +853,7 @@ class MsdAnalysisPage(QWidget):
         left_scroll.setWidgetResizable(True)
         left_scroll.setFrameShape(QFrame.NoFrame)
         left_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        left_scroll.setMinimumWidth(250)
+        left_scroll.setMinimumWidth(315)
         left_host = QWidget()
         left_host.setObjectName("transparentHost")
         left_col = QVBoxLayout(left_host)
@@ -892,7 +892,6 @@ class MsdAnalysisPage(QWidget):
         self.run_fit_btn = PrimaryPushButton("执行拟合")
         self.run_fit_btn.setIcon(FluentIcon.PLAY)
         self.run_fit_btn.setMinimumWidth(0)
-        self.run_fit_btn.setStyleSheet(primary_accent_qss())
         self.run_fit_btn.clicked.connect(self.run_origin_fit)
         self.pause_fit_btn = PushButton("暂停", model_card)
         self.pause_fit_btn.setIcon(FluentIcon.PAUSE)
@@ -1118,7 +1117,6 @@ class MsdAnalysisPage(QWidget):
         self.export_overlay_btn.clicked.connect(self._quick_export_overlay)
         self.export_batch_btn = PrimaryPushButton("批量导出", chart_card)
         self.export_batch_btn.setIcon(FluentIcon.DOWNLOAD)
-        self.export_batch_btn.setStyleSheet(primary_accent_qss())
         self.export_batch_btn.clicked.connect(self._open_export_dialog)
         ch_head.addWidget(self.color_btn)
         ch_head.addWidget(self.export_scatter_btn)
@@ -1141,14 +1139,21 @@ class MsdAnalysisPage(QWidget):
         self.legend_scroll.setWidget(self.legend_host)
         ch_lay.addWidget(self.legend_scroll)
 
-        # Amber Log Non-Positive Points Hidden Banner
+        # Dismissible Amber Log Non-Positive Points Hidden Banner
         self.log_warn_banner = QFrame(chart_card)
+        self.log_warn_banner.setObjectName("logWarnBanner")
         self.log_warn_banner.setVisible(False)
         wb_lay = QHBoxLayout(self.log_warn_banner)
-        wb_lay.setContentsMargins(10, 5, 10, 5)
+        wb_lay.setContentsMargins(10, 5, 6, 5)
+        wb_lay.setSpacing(6)
         self.log_warn_lbl = BodyLabel("", self.log_warn_banner)
         self.log_warn_lbl.setWordWrap(True)
+        self.log_warn_close_btn = TransparentToolButton(FluentIcon.CLOSE, self.log_warn_banner)
+        self.log_warn_close_btn.setFixedSize(24, 24)
+        self.log_warn_close_btn.setToolTip("关闭提示")
+        self.log_warn_close_btn.clicked.connect(self._dismiss_log_warn)
         wb_lay.addWidget(self.log_warn_lbl, 1)
+        wb_lay.addWidget(self.log_warn_close_btn)
         ch_lay.addWidget(self.log_warn_banner)
 
         # Interactive Matplotlib MSD Canvas (supports horizontal drag to create interval)
@@ -1217,7 +1222,6 @@ class MsdAnalysisPage(QWidget):
         ri_btns.setSpacing(4)
         add_intv_btn = PrimaryPushButton("新增", right_card)
         add_intv_btn.setMinimumWidth(0)
-        add_intv_btn.setStyleSheet(primary_accent_qss())
         add_intv_btn.clicked.connect(self._add_interval)
         self.drag_create_btn = TogglePushButton("拖选新建", right_card)
         self.drag_create_btn.setMinimumWidth(0)
@@ -1254,7 +1258,7 @@ class MsdAnalysisPage(QWidget):
         splitter.setStretchFactor(0, 0)
         splitter.setStretchFactor(1, 1)
         splitter.setStretchFactor(2, 0)
-        splitter.setSizes([305, 720, 305])
+        splitter.setSizes([325, 675, 315])
 
     # ---- Public API ----
 
@@ -1304,9 +1308,9 @@ class MsdAnalysisPage(QWidget):
             card.setStyleSheet(cqss)
         apply_toggle_accent(self._seg_btns, pal)
         self.log_warn_banner.setStyleSheet(
-            f"QFrame {{ background-color: {pal.warn_bg}; border: 1px solid {pal.warn_border}; border-radius: 6px; }}"
+            f"QFrame#logWarnBanner {{ background-color: {pal.warn_bg}; border: 1px solid {pal.warn_border}; border-radius: 6px; }}"
         )
-        self.log_warn_lbl.setStyleSheet(f"color: {pal.warn_text}; font-size: 12px;")
+        self.log_warn_lbl.setStyleSheet(f"color: {pal.warn_text}; font-size: 12px; background: transparent; border: none;")
         self._rebuild_legend_pills()
         self._redraw_chart()
 
@@ -1323,7 +1327,7 @@ class MsdAnalysisPage(QWidget):
 
     def run_origin_fit(self) -> None:
         if not self._paths:
-            QMessageBox.information(self, "未导入剖面", "请先从“导出结果”页送入剖面 CSV，或点击“导入剖面 CSV”。")
+            show_toast(self, "未导入剖面", "请先从“结果”页送入剖面 CSV，或点击“导入 CSV”。", level="warning")
             return
         if self._fit_proc is not None or self._fit_thread is not None:
             return
@@ -1610,7 +1614,7 @@ class MsdAnalysisPage(QWidget):
 
     def _open_curve_style_dialog(self) -> None:
         if not self._paths:
-            QMessageBox.information(self, "暂无曲线", "请先导入剖面 CSV。")
+            show_toast(self, "暂无曲线", "请先导入剖面 CSV。", level="warning")
             return
         dlg = _CurveStyleDialog(
             self._paths,
@@ -1628,9 +1632,14 @@ class MsdAnalysisPage(QWidget):
 
     # ---- Scale & Range Presets ----
 
+    def _dismiss_log_warn(self) -> None:
+        self._log_warn_dismissed = True
+        self.log_warn_banner.setVisible(False)
+
     def _on_scale_changed(self) -> None:
         self._x_scale = "log" if self.btn_x_log.isChecked() else "linear"
         self._y_scale = "log" if self.btn_y_log.isChecked() else "linear"
+        self._log_warn_dismissed = False
         apply_toggle_accent(self._seg_btns)
         self._redraw_chart()
         self._rebuild_fit_table()
@@ -1920,25 +1929,21 @@ class MsdAnalysisPage(QWidget):
 
     def _redraw_chart(self) -> None:
         pal = current_palette(qconfig.theme)
-        self.canvas.setAttribute(Qt.WA_TranslucentBackground, True)
-        self.canvas.setStyleSheet("background: transparent;")
+        self.canvas.setAttribute(Qt.WA_TranslucentBackground, False)
+        self.canvas.setStyleSheet(f"background-color: {pal.canvas_bg};")
         self.figure.clear()
-        self.figure.patch.set_facecolor("none")
+        self.figure.patch.set_facecolor(pal.canvas_bg)
         ax = self.figure.add_subplot(111)
-        ax.set_facecolor("none")
+        ax.set_facecolor(pal.canvas_bg)
 
         entries = self._visible_series_entries()
         if not entries:
-            ax.set_title(
-                "请导入剖面 CSV 并执行 Origin 拟合以展示 MSD 扩散曲线",
-                fontfamily=self._chart_font,
-                color=pal.caption,
-                fontsize=10.5,
+            ax.set_axis_off()
+            ax.text(
+                0.5, 0.5, "请导入剖面 CSV 并执行 Origin 拟合以展示 MSD 扩散曲线",
+                transform=ax.transAxes, ha="center", va="center",
+                fontfamily=self._chart_font, color=pal.caption, fontsize=10.5,
             )
-            ax.set_xticks([])
-            ax.set_yticks([])
-            for sp in ax.spines.values():
-                sp.set_color(pal.canvas_grid)
             self.log_warn_banner.setVisible(False)
             self.canvas.draw_idle()
             return
@@ -1968,7 +1973,7 @@ class MsdAnalysisPage(QWidget):
             bg_color=pal.canvas_bg,
         )
         self._msd_ax = ax
-        if hidden_total > 0:
+        if hidden_total > 0 and not self._log_warn_dismissed:
             detail = "；".join(hidden_notes[:4])
             mode_note = "当前坐标空间拟合仅使用正值数据点。" if self._fit_in_axis_space else "原始空间线性回归与下方结果表不受影响。"
             self.log_warn_lbl.setText(f"对数坐标下已自动隐藏 {hidden_total} 个非正数据点（{detail}）。{mode_note}")
@@ -2058,11 +2063,11 @@ class MsdAnalysisPage(QWidget):
                 row[7],
             ]))
         QApplication.clipboard().setText("\n".join(lines))
-        self.fit_status_lbl.setText("已将线性回归结果表复制到剪贴板（可直接粘贴至 Origin / Excel）")
+        show_toast(self, "已复制结果表", "线性回归结果已复制到剪贴板，可直接粘贴至 Origin / Excel。", level="success")
 
     def _export_fit_csv(self) -> None:
         if not self._last_fit_rows:
-            QMessageBox.information(self, "无可导出数据", "当前没有可导出的线性回归结果。")
+            show_toast(self, "无可导出数据", "当前没有可导出的线性回归结果。", level="warning")
             return
         out_path, _ = QFileDialog.getSaveFileName(self, "导出拟合结果 CSV", "msd_linear_fits.csv", "CSV 文件 (*.csv)")
         if not out_path:
@@ -2073,7 +2078,7 @@ class MsdAnalysisPage(QWidget):
             writer.writerow(headers)
             for row in self._last_fit_rows:
                 writer.writerow(row)
-        self.fit_status_lbl.setText(f"已导出拟合结果：{Path(out_path).name}")
+        show_toast(self, "导出成功", f"已保存拟合结果表：{Path(out_path).name}", level="success")
 
     # ---- Publication Plot Export ----
 
@@ -2124,7 +2129,7 @@ class MsdAnalysisPage(QWidget):
     def _quick_export_overlay(self) -> None:
         entries = self._visible_series_entries()
         if not entries:
-            QMessageBox.information(self, "无可导出曲线", "请先执行 Origin 拟合并至少保持一个样品可见。")
+            show_toast(self, "无可导出曲线", "请先执行 Origin 拟合并至少保持一个样品可见。", level="warning")
             return
         out_path, _ = QFileDialog.getSaveFileName(self, "导出 MSD 叠加图", f"MSD_Overlay_{self._model_name}.png", "PNG 图片 (*.png)")
         if not out_path:
@@ -2137,7 +2142,7 @@ class MsdAnalysisPage(QWidget):
             annotate=True,
             title=f"MSD 扩散演化叠加图 · {self._model_name}",
         )
-        self.fit_status_lbl.setText(f"已导出叠加图：{Path(out_path).name}")
+        show_toast(self, "导出叠加图成功", f"已保存：{Path(out_path).name}", level="success")
 
     def _write_scatter_csv(self, out_file: Path, entries: list[tuple[MsdSeries, int, tuple[str, str, bool] | None]]) -> None:
         """Export current visible MSD scatter data as Origin-ready multi-column CSV."""
@@ -2164,7 +2169,7 @@ class MsdAnalysisPage(QWidget):
     def _export_scatter_csv(self) -> None:
         entries = self._visible_series_entries()
         if not entries:
-            QMessageBox.information(self, "无可导出数据", "请先执行 Origin 拟合并至少保持一个样品可见。")
+            show_toast(self, "无可导出数据", "请先执行 Origin 拟合并至少保持一个样品可见。", level="warning")
             return
         out_path, _ = QFileDialog.getSaveFileName(
             self, "导出 Origin 散点图原始数据 CSV", f"MSD_Scatter_{self._model_name}.csv", "CSV 文件 (*.csv)"
@@ -2172,11 +2177,12 @@ class MsdAnalysisPage(QWidget):
         if not out_path:
             return
         self._write_scatter_csv(Path(out_path), entries)
+        show_toast(self, "导出散点数据成功", f"已保存：{Path(out_path).name}", level="success")
 
     def _open_export_dialog(self) -> None:
         entries = self._visible_series_entries()
         if not entries:
-            QMessageBox.information(self, "无可导出曲线", "请先执行 Origin 拟合并至少保持一个样品可见。")
+            show_toast(self, "无可导出曲线", "请先执行 Origin 拟合并至少保持一个样品可见。", level="warning")
             return
         dlg = _ExportPlotDialog(self.window())
         if not dlg.exec():
