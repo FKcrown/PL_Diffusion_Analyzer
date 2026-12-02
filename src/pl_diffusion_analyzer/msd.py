@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import csv
 import math
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
@@ -92,6 +93,9 @@ def fit_profiles(
     on_series: Callable[[MsdSeries], None],
     on_error: Callable[[Path, str], None],
     on_progress: Callable[[Path, int, int], None],
+    *,
+    is_paused: Callable[[], bool] | None = None,
+    is_cancelled: Callable[[], bool] | None = None,
 ) -> None:
     if model_name not in MODELS:
         raise ValueError(f"未知拟合模型：{model_name}")
@@ -100,21 +104,36 @@ def fit_profiles(
     except ImportError as exc:
         raise RuntimeError("无法加载 originpro。请使用含 GUI 依赖的环境，并安装已激活的 Origin。") from exc
 
+    def _wait_if_paused() -> bool:
+        while is_paused is not None and is_paused():
+            if is_cancelled is not None and is_cancelled():
+                return True
+            time.sleep(0.08)
+        return bool(is_cancelled is not None and is_cancelled())
+
     try:
         sheet = origin.new_sheet(hidden=True)
         if sheet is None:
             raise RuntimeError("Origin 未能创建拟合工作表。")
         for path in paths:
+            if _wait_if_paused():
+                break
             try:
                 x, times, profiles = read_profile_csv(path)
                 widths = np.full(len(times), np.nan)
                 on_progress(path, 0, len(times))
+                cancelled_mid_file = False
                 for index, y in enumerate(profiles.T):
+                    if _wait_if_paused():
+                        cancelled_mid_file = True
+                        break
                     try:
                         widths[index] = _origin_width(origin, sheet, model_name, x, y)
                     except Exception as exc:
                         on_error(path, f"{times[index]:g} ns 拟合失败：{exc}")
                     on_progress(path, index + 1, len(times))
+                if cancelled_mid_file:
+                    break
                 valid = np.flatnonzero(np.isfinite(widths))
                 if len(valid) < 2:
                     raise ValueError("至少需要两个时刻成功拟合才能生成 MSD。")
@@ -139,7 +158,7 @@ class LinearFitInterval:
 
 @dataclass(frozen=True)
 class LinearFitResult:
-    """Ordinary least squares fit result in raw (Time ns, MSD um^2) coordinates."""
+    """Ordinary least squares fit result in raw or transformed axis coordinates."""
 
     interval_name: str
     start_ns: float
@@ -149,11 +168,21 @@ class LinearFitResult:
     intercept: float
     r_squared: float
     valid_points: int
+    x_scale: str = "linear"
+    y_scale: str = "linear"
+
+    @property
+    def is_raw_linear(self) -> bool:
+        return self.x_scale == "linear" and self.y_scale == "linear"
+
+    @property
+    def is_log_log(self) -> bool:
+        return self.x_scale == "log" and self.y_scale == "log"
 
     @property
     def diffusivity_cm2_s(self) -> float:
-        """1D diffusivity D = slope / 2 converted from um^2/ns to cm^2/s (x10)."""
-        if not math.isfinite(self.slope):
+        """1D diffusivity D = slope / 2 converted from um^2/ns to cm^2/s (x10); only defined in raw linear space."""
+        if not self.is_raw_linear or not math.isfinite(self.slope):
             return math.nan
         return (self.slope * 10.0) / 2.0
 
@@ -216,19 +245,29 @@ def fit_linear_interval(
     *,
     interval_name: str = "",
     sample_name: str = "",
+    x_scale: str = "linear",
+    y_scale: str = "linear",
+    fit_in_axis_space: bool = False,
 ) -> LinearFitResult:
-    """Perform OLS linear regression ``MSD(t) = k * t + b`` on raw coordinates."""
+    """Perform OLS linear regression in raw or current (linear/log) axis coordinates."""
 
     lo = float(min(start_ns, end_ns))
     hi = float(max(start_ns, end_ns))
+    eff_x = x_scale if (fit_in_axis_space and x_scale == "log") else "linear"
+    eff_y = y_scale if (fit_in_axis_space and y_scale == "log") else "linear"
+
     t = np.asarray(time_ns, dtype=float)
     y = np.asarray(msd_um2, dtype=float)
     mask = np.isfinite(t) & np.isfinite(y) & (t >= lo - 1e-9) & (t <= hi + 1e-9)
-    tv = t[mask]
-    yv = y[mask]
+    if eff_x == "log":
+        mask &= t > 0
+    if eff_y == "log":
+        mask &= y > 0
+    tv = np.log10(t[mask]) if eff_x == "log" else t[mask]
+    yv = np.log10(y[mask]) if eff_y == "log" else y[mask]
     n = int(tv.size)
     if n < 2:
-        return LinearFitResult(interval_name, lo, hi, sample_name, math.nan, math.nan, math.nan, n)
+        return LinearFitResult(interval_name, lo, hi, sample_name, math.nan, math.nan, math.nan, n, eff_x, eff_y)
 
     mean_t = float(tv.mean())
     mean_y = float(yv.mean())
@@ -236,7 +275,7 @@ def fit_linear_interval(
     dy = yv - mean_y
     sxx = float(np.dot(dt, dt))
     if sxx <= 1e-15:
-        return LinearFitResult(interval_name, lo, hi, sample_name, math.nan, math.nan, math.nan, n)
+        return LinearFitResult(interval_name, lo, hi, sample_name, math.nan, math.nan, math.nan, n, eff_x, eff_y)
 
     slope = float(np.dot(dt, dy) / sxx)
     intercept = mean_y - slope * mean_t
@@ -244,7 +283,7 @@ def fit_linear_interval(
     ss_res = float(np.sum((yv - y_hat) ** 2))
     ss_tot = float(np.dot(dy, dy))
     r2 = 1.0 if ss_tot <= 1e-15 else max(0.0, 1.0 - ss_res / ss_tot)
-    return LinearFitResult(interval_name, lo, hi, sample_name, slope, intercept, r2, n)
+    return LinearFitResult(interval_name, lo, hi, sample_name, slope, intercept, r2, n, eff_x, eff_y)
 
 
 def sample_display_name(path: Path) -> str:
@@ -289,6 +328,8 @@ def render_msd_axes(
     point_skip: int = 1,
     title: str | None = None,
     annotate_fits: bool = False,
+    fit_in_axis_space: bool = False,
+    active_interval_index: int | None = None,
     chart_font: str = "Microsoft YaHei",
     foreground: str = "#202124",
     grid_color: str = "#cbd5e1",
@@ -355,7 +396,7 @@ def render_msd_axes(
     if hi_y > lo_y:
         axis.set_ylim(lo_y, hi_y)
 
-    # Interval bands & raw-space linear fit curves
+    # Interval bands & linear fit curves (raw-space or current axis-space)
     annot_lines: list[str] = []
     for idx, intv in enumerate(intervals):
         if not intv.enabled:
@@ -366,9 +407,14 @@ def render_msd_axes(
         if is_log_x and hi <= 0:
             continue
         draw_lo = max(1e-4, lo) if is_log_x else lo
-        axis.axvspan(draw_lo, hi, color=band_color, alpha=0.11, zorder=1)
-        axis.axvline(draw_lo, color=band_color, linewidth=0.9, alpha=0.65, zorder=2)
-        axis.axvline(hi, color=band_color, linewidth=0.9, alpha=0.65, zorder=2)
+        is_active = active_interval_index is not None and idx == active_interval_index
+        band_alpha = 0.18 if is_active else 0.10
+        edge_lw = 2.1 if is_active else 1.0
+        edge_alpha = 0.95 if is_active else 0.65
+        base_z = 2.2 if is_active else 1.0
+        axis.axvspan(draw_lo, hi, color=band_color, alpha=band_alpha, zorder=base_z)
+        axis.axvline(draw_lo, color=band_color, linewidth=edge_lw, alpha=edge_alpha, zorder=base_z + 0.5)
+        axis.axvline(hi, color=band_color, linewidth=edge_lw, alpha=edge_alpha, zorder=base_z + 0.5)
 
         for series, global_idx, override in series_entries:
             color, _, _ = style_for_series(global_idx, palette_key, symbol_set_key, override)
@@ -379,6 +425,9 @@ def render_msd_axes(
                 hi,
                 interval_name=intv.name,
                 sample_name=sample_display_name(series.path),
+                x_scale=x_scale,
+                y_scale=y_scale,
+                fit_in_axis_space=fit_in_axis_space,
             )
             if not math.isfinite(fit.slope) or hi <= draw_lo:
                 continue
@@ -388,15 +437,18 @@ def render_msd_axes(
                 tx = np.linspace(draw_lo, hi, 80)
             else:
                 tx = np.array([draw_lo, hi], dtype=float)
-            yh = fit.slope * tx + fit.intercept
+            x_eval = np.log10(tx) if fit.x_scale == "log" else tx
+            y_eval = fit.slope * x_eval + fit.intercept
+            yh = np.power(10.0, y_eval) if fit.y_scale == "log" else y_eval
             if is_log_y:
-                pos = yh > 0
+                pos = np.isfinite(yh) & (yh > 0)
                 tx, yh = tx[pos], yh[pos]
             if tx.size >= 2:
-                axis.plot(tx, yh, color=color, linestyle=ls, linewidth=2.0, zorder=4)
+                axis.plot(tx, yh, color=color, linestyle=ls, linewidth=2.2 if is_active else 1.9, zorder=4.5 if is_active else 4.0)
             if annotate_fits:
+                sym = "α" if fit.is_log_log else "k"
                 annot_lines.append(
-                    f"R{idx + 1} {fit.sample_name}: k={fit.slope:.4f}, R²={fit.r_squared:.3f}"
+                    f"R{idx + 1} {fit.sample_name}: {sym}={fit.slope:.4f}, R²={fit.r_squared:.3f}"
                 )
 
     if annotate_fits and annot_lines:

@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import csv
 import math
+import threading
+import time
 from pathlib import Path
 from typing import Callable
 
@@ -39,6 +41,7 @@ from qfluentwidgets import (
     DoubleSpinBox,
     LineEdit,
     PrimaryPushButton,
+    ProgressBar,
     PushButton,
     SimpleCardWidget,
     SpinBox,
@@ -465,7 +468,7 @@ class ExportResultsPage(QWidget):
 
 
 class MsdFitWorker(QObject):
-    """Background thread worker calling OriginPro NLFit."""
+    """Background thread worker calling OriginPro NLFit with pause/cancel and throttled progress."""
 
     series_ready = Signal(object)
     progress = Signal(object, int, int)
@@ -476,6 +479,25 @@ class MsdFitWorker(QObject):
         super().__init__()
         self._paths = paths
         self._model = model_name
+        self._paused = threading.Event()
+        self._cancelled = threading.Event()
+        self._last_emit = 0.0
+
+    def set_paused(self, paused: bool) -> None:
+        if paused:
+            self._paused.set()
+        else:
+            self._paused.clear()
+
+    def cancel(self) -> None:
+        self._cancelled.set()
+        self._paused.clear()
+
+    def _emit_throttled_progress(self, path: Path, done: int, total: int) -> None:
+        now = time.monotonic()
+        if done == 0 or done >= total or (now - self._last_emit) >= 0.12:
+            self._last_emit = now
+            self.progress.emit(path, done, total)
 
     @Slot()
     def run(self) -> None:
@@ -485,12 +507,142 @@ class MsdFitWorker(QObject):
                 self._model,
                 on_series=self.series_ready.emit,
                 on_error=self.error.emit,
-                on_progress=self.progress.emit,
+                on_progress=self._emit_throttled_progress,
+                is_paused=self._paused.is_set,
+                is_cancelled=self._cancelled.is_set,
             )
         except Exception as exc:
             self.error.emit(self._paths[0] if self._paths else Path("."), str(exc))
         finally:
             self.finished.emit()
+
+
+class _CurveStyleDialog(QDialog):
+    """Per-curve color, symbol, hollow, and visibility editor."""
+
+    def __init__(
+        self,
+        paths: list[Path],
+        visible_paths: set[Path],
+        palette_key: str,
+        symbol_key: str,
+        overrides: dict[Path, tuple[str, str, bool]],
+        parent: QWidget | None = None,
+    ) -> None:
+        super().__init__(parent)
+        self.setWindowTitle("曲线颜色与样式管理")
+        self.setMinimumWidth(460)
+        self._paths = paths
+        self._visible = set(visible_paths)
+        self._overrides = dict(overrides)
+        self._palette_key = palette_key
+        self._symbol_key = symbol_key
+        self._markers = [("s", "■ 方形"), ("o", "● 圆形"), ("^", "▲ 上三角"), ("v", "▼ 下三角"), ("D", "◆ 菱形"), ("*", "★ 星形"), ("+", "+ 十字")]
+        self._rows: list[tuple[Path, CheckBox, PushButton, ComboBox, CheckBox, list[str]]] = []
+
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(16, 14, 16, 14)
+        lay.setSpacing(10)
+        lay.addWidget(StrongBodyLabel("选择任意样品独立调整颜色、符号与显隐", self))
+
+        scroll = QScrollArea(self)
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.NoFrame)
+        scroll.setMaximumHeight(320)
+        host = QWidget()
+        host.setObjectName("transparentHost")
+        vlay = QVBoxLayout(host)
+        vlay.setContentsMargins(0, 0, 0, 0)
+        vlay.setSpacing(6)
+
+        for idx, p in enumerate(paths):
+            color, marker, hollow = style_for_series(idx, palette_key, symbol_key, overrides.get(p))
+            row_w = QFrame(host)
+            row_w.setObjectName("subPanel")
+            rlay = QHBoxLayout(row_w)
+            rlay.setContentsMargins(8, 5, 8, 5)
+            rlay.setSpacing(8)
+
+            vis_chk = CheckBox(row_w)
+            vis_chk.setChecked(p in visible_paths)
+            rlay.addWidget(vis_chk)
+
+            name_lbl = BodyLabel(sample_display_name(p), row_w)
+            rlay.addWidget(name_lbl, 1)
+
+            color_holder = [color]
+            cbtn = PushButton(color, row_w)
+            cbtn.setFixedWidth(86)
+            cbtn.setStyleSheet(f"PushButton {{ background-color: {color}; color: #ffffff; border-radius: 5px; font-weight: 600; }}")
+
+            def _pick(_=False, holder=color_holder, btn=cbtn, name=sample_display_name(p)):
+                c = QColorDialog.getColor(parent=self, title=f"选择 {name} 颜色")
+                if c.isValid():
+                    holder[0] = c.name()
+                    btn.setText(c.name())
+                    btn.setStyleSheet(f"PushButton {{ background-color: {c.name()}; color: #ffffff; border-radius: 5px; font-weight: 600; }}")
+
+            cbtn.clicked.connect(_pick)
+            rlay.addWidget(cbtn)
+
+            sym_cb = ComboBox(row_w)
+            sym_cb.setFixedWidth(96)
+            cur_m_idx = 0
+            for mi, (mk, mlabel) in enumerate(self._markers):
+                sym_cb.addItem(mlabel)
+                if mk == marker:
+                    cur_m_idx = mi
+            sym_cb.setCurrentIndex(cur_m_idx)
+            rlay.addWidget(sym_cb)
+
+            hol_chk = CheckBox("空心", row_w)
+            hol_chk.setChecked(hollow)
+            rlay.addWidget(hol_chk)
+
+            vlay.addWidget(row_w)
+            self._rows.append((p, vis_chk, cbtn, sym_cb, hol_chk, color_holder))
+
+        vlay.addStretch(1)
+        scroll.setWidget(host)
+        lay.addWidget(scroll, 1)
+
+        btns = QHBoxLayout()
+        reset_btn = PushButton("恢复默认配色", self)
+        reset_btn.clicked.connect(self._reset_all)
+        btns.addWidget(reset_btn)
+        btns.addStretch(1)
+        cancel_btn = PushButton("取消", self)
+        cancel_btn.clicked.connect(self.reject)
+        ok_btn = PrimaryPushButton("应用样式", self)
+        ok_btn.setStyleSheet(primary_accent_qss())
+        ok_btn.clicked.connect(self.accept)
+        btns.addWidget(cancel_btn)
+        btns.addWidget(ok_btn)
+        lay.addLayout(btns)
+
+    def _reset_all(self) -> None:
+        self._overrides.clear()
+        for idx, (p, vis_chk, cbtn, sym_cb, hol_chk, holder) in enumerate(self._rows):
+            color, marker, hollow = style_for_series(idx, self._palette_key, self._symbol_key, None)
+            holder[0] = color
+            cbtn.setText(color)
+            cbtn.setStyleSheet(f"PushButton {{ background-color: {color}; color: #ffffff; border-radius: 5px; font-weight: 600; }}")
+            for mi, (mk, _) in enumerate(self._markers):
+                if mk == marker:
+                    sym_cb.setCurrentIndex(mi)
+                    break
+            hol_chk.setChecked(hollow)
+            vis_chk.setChecked(True)
+
+    def result_styles(self) -> tuple[set[Path], dict[Path, tuple[str, str, bool]]]:
+        vis: set[Path] = set()
+        ov: dict[Path, tuple[str, str, bool]] = {}
+        for p, vis_chk, _, sym_cb, hol_chk, holder in self._rows:
+            if vis_chk.isChecked():
+                vis.add(p)
+            mk = self._markers[max(0, sym_cb.currentIndex())][0]
+            ov[p] = (holder[0], mk, hol_chk.isChecked())
+        return vis, ov
 
 
 
@@ -637,16 +789,26 @@ class MsdAnalysisPage(QWidget):
         self._model_name = "GaussAmp"
         self._x_scale = "linear"
         self._y_scale = "linear"
+        self._fit_in_axis_space = False
         self._intervals: list[LinearFitInterval] = self._default_intervals()
+        self._active_interval_idx: int | None = 0
+        self._create_interval_mode = False
         self._interval_cards: list[_IntervalCard] = []
         self._legend_pills: list[tuple[Path, PushButton]] = []
         self._cards: list[SimpleCardWidget] = []
         self._seg_btns: list[TogglePushButton] = []
         self._fit_thread: QThread | None = None
         self._fit_worker: MsdFitWorker | None = None
+        self._fit_paused = False
+        self._fit_total_files = 0
+        self._fit_done_files = 0
+        self._drag_mode: str | None = None  # 'create' | 'move' | 'resize_start' | 'resize_end'
+        self._drag_interval_idx: int | None = None
+        self._drag_orig_bounds: tuple[float, float] | None = None
         self._drag_start_x: float | None = None
         self._drag_span = None
-        self._last_fit_rows: list[tuple[str, str, str, int, float, float, float, float]] = []
+        self._msd_ax = None
+        self._last_fit_rows: list[tuple[str, str, str, int, float, float, float, str]] = []
 
         self._build_ui()
         self._rebuild_interval_cards()
@@ -707,10 +869,43 @@ class MsdAnalysisPage(QWidget):
         self.formula_lbl.setWordWrap(True)
         m_lay.addWidget(self.formula_lbl)
 
+        fit_ctrl_row = QHBoxLayout()
+        fit_ctrl_row.setSpacing(5)
         self.run_fit_btn = PrimaryPushButton("执行 Origin 拟合", model_card)
+        self.run_fit_btn.setMinimumWidth(0)
         self.run_fit_btn.setStyleSheet(primary_accent_qss())
         self.run_fit_btn.clicked.connect(self.run_origin_fit)
-        m_lay.addWidget(self.run_fit_btn)
+        self.pause_fit_btn = PushButton("暂停", model_card)
+        self.pause_fit_btn.setMinimumWidth(0)
+        self.pause_fit_btn.setEnabled(False)
+        self.pause_fit_btn.clicked.connect(self._toggle_pause_fit)
+        self.stop_fit_btn = PushButton("停止", model_card)
+        self.stop_fit_btn.setMinimumWidth(0)
+        self.stop_fit_btn.setEnabled(False)
+        self.stop_fit_btn.clicked.connect(self._stop_origin_fit)
+        fit_ctrl_row.addWidget(self.run_fit_btn, 2)
+        fit_ctrl_row.addWidget(self.pause_fit_btn, 1)
+        fit_ctrl_row.addWidget(self.stop_fit_btn, 1)
+        m_lay.addLayout(fit_ctrl_row)
+
+        # Two-stage progress bar (Stage 1: Overall samples, Stage 2: Current sample timepoints)
+        self.fit_progress_box = QFrame(model_card)
+        self.fit_progress_box.setObjectName("subPanel")
+        fp_lay = QVBoxLayout(self.fit_progress_box)
+        fp_lay.setContentsMargins(8, 6, 8, 6)
+        fp_lay.setSpacing(4)
+        self.overall_fit_lbl = CaptionLabel("总进度：0 / 0 份样品", self.fit_progress_box)
+        self.overall_fit_bar = ProgressBar(self.fit_progress_box)
+        self.overall_fit_bar.setRange(0, 100)
+        self.current_fit_lbl = CaptionLabel("当前样品：等待中", self.fit_progress_box)
+        self.current_fit_bar = ProgressBar(self.fit_progress_box)
+        self.current_fit_bar.setRange(0, 100)
+        fp_lay.addWidget(self.overall_fit_lbl)
+        fp_lay.addWidget(self.overall_fit_bar)
+        fp_lay.addWidget(self.current_fit_lbl)
+        fp_lay.addWidget(self.current_fit_bar)
+        self.fit_progress_box.hide()
+        m_lay.addWidget(self.fit_progress_box)
 
         sample_btns = QHBoxLayout()
         sample_btns.setSpacing(6)
@@ -856,7 +1051,24 @@ class MsdAnalysisPage(QWidget):
             quick_row.addWidget(b, 1)
         a_lay.addLayout(quick_row)
 
-        a_lay.addWidget(CaptionLabel("提示：切换对数轴或范围仅影响视觉，线性回归始终在原始空间计算。", axis_card))
+        fit_space_row = QHBoxLayout()
+        fit_space_row.setSpacing(4)
+        fit_space_row.addWidget(CaptionLabel("拟合空间", axis_card))
+        self.fit_space_group = QButtonGroup(self)
+        self.btn_fit_raw = TogglePushButton("原始空间", axis_card)
+        self.btn_fit_axis = TogglePushButton("当前坐标", axis_card)
+        self.btn_fit_raw.setChecked(True)
+        for idx, b in enumerate((self.btn_fit_raw, self.btn_fit_axis)):
+            b.setMinimumWidth(0)
+            self.fit_space_group.addButton(b, idx)
+            self._seg_btns.append(b)
+            fit_space_row.addWidget(b, 1)
+        self.fit_space_group.idClicked.connect(self._on_fit_space_changed)
+        a_lay.addLayout(fit_space_row)
+
+        self.axis_hint_lbl = CaptionLabel("原始空间拟合 MSD=k·t+b；切换“当前坐标”可在对数坐标下直接做直线拟合（如双对数幂律 α）。", axis_card)
+        self.axis_hint_lbl.setWordWrap(True)
+        a_lay.addWidget(self.axis_hint_lbl)
         left_col.addWidget(axis_card)
         left_col.addStretch(1)
 
@@ -876,8 +1088,8 @@ class MsdAnalysisPage(QWidget):
         ch_head.setSpacing(6)
         ch_head.addWidget(StrongBodyLabel("MSD 扩散曲线与原始空间分段线性回归", chart_card))
         ch_head.addStretch(1)
-        self.color_btn = PushButton("修改颜色", chart_card)
-        self.color_btn.clicked.connect(self._pick_sample_color)
+        self.color_btn = PushButton("曲线颜色 / 样式", chart_card)
+        self.color_btn.clicked.connect(self._open_curve_style_dialog)
         self.export_overlay_btn = PushButton("导出叠加图", chart_card)
         self.export_overlay_btn.clicked.connect(self._quick_export_overlay)
         self.export_batch_btn = PrimaryPushButton("分别 / 批量导出图片", chart_card)
@@ -924,7 +1136,7 @@ class MsdAnalysisPage(QWidget):
         self.canvas.mpl_connect("button_release_event", self._on_canvas_release)
         ch_lay.addWidget(self.canvas, 1)
 
-        ch_lay.addWidget(CaptionLabel("交互提示：在画布上按住左键水平拖拽可直接新建拟合区间；点击上方样品胶囊可切换显示/隐藏。", chart_card))
+        ch_lay.addWidget(CaptionLabel("交互提示：在区间内拖拽可整体平移，拖区间边界可调上下界；开启右侧“拖选新建”可在画布拉新区间；左键胶囊显隐，右键改色。", chart_card))
         center_col.addWidget(chart_card, 3)
 
         # Raw-Space OLS Results Table Card
@@ -975,10 +1187,14 @@ class MsdAnalysisPage(QWidget):
 
         ri_btns = QHBoxLayout()
         ri_btns.setSpacing(4)
-        add_intv_btn = PrimaryPushButton("新增区间", right_card)
+        add_intv_btn = PrimaryPushButton("新增", right_card)
         add_intv_btn.setMinimumWidth(0)
         add_intv_btn.setStyleSheet(primary_accent_qss())
         add_intv_btn.clicked.connect(self._add_interval)
+        self.drag_create_btn = TogglePushButton("拖选新建", right_card)
+        self.drag_create_btn.setMinimumWidth(0)
+        self._seg_btns.append(self.drag_create_btn)
+        self.drag_create_btn.toggled.connect(self._on_create_mode_toggled)
         reset_intv_btn = PushButton("默认", right_card)
         reset_intv_btn.setMinimumWidth(0)
         reset_intv_btn.clicked.connect(self._reset_intervals)
@@ -986,6 +1202,7 @@ class MsdAnalysisPage(QWidget):
         clear_intv_btn.setMinimumWidth(0)
         clear_intv_btn.clicked.connect(self._clear_intervals)
         ri_btns.addWidget(add_intv_btn, 1)
+        ri_btns.addWidget(self.drag_create_btn, 1)
         ri_btns.addWidget(reset_intv_btn)
         ri_btns.addWidget(clear_intv_btn)
         ri_lay.addLayout(ri_btns)
@@ -1090,10 +1307,21 @@ class MsdAnalysisPage(QWidget):
             return
 
         self.run_fit_btn.setEnabled(False)
+        self.pause_fit_btn.setEnabled(True)
+        self.pause_fit_btn.setText("暂停")
+        self.stop_fit_btn.setEnabled(True)
+        self._fit_paused = False
+        self._fit_total_files = len(pending)
+        self._fit_done_files = 0
+        self.overall_fit_lbl.setText(f"总进度：0 / {self._fit_total_files} 份样品")
+        self.overall_fit_bar.setValue(0)
+        self.current_fit_lbl.setText(f"当前样品：{sample_display_name(pending[0])} (初始化 Origin...)")
+        self.current_fit_bar.setValue(0)
+        self.fit_progress_box.show()
         for p in pending:
             self._fit_status_map[(p, self._model_name)] = ("排队中", "")
         self._rebuild_fit_queue_table()
-        self.fit_status_lbl.setText(f"正在调用 OriginPro 执行 {self._model_name} 拟合 (0/{len(pending)})...")
+        self.fit_status_lbl.setText(f"正在后台执行 {self._model_name} 拟合 (0/{len(pending)})，首份完成后即可交互预览")
         self._fit_thread = QThread(self)
         self._fit_worker = MsdFitWorker(pending, self._model_name)
         self._fit_worker.moveToThread(self._fit_thread)
@@ -1104,20 +1332,63 @@ class MsdAnalysisPage(QWidget):
         self._fit_worker.finished.connect(self._on_fit_finished)
         self._fit_thread.start()
 
+    def _toggle_pause_fit(self) -> None:
+        if self._fit_worker is None:
+            return
+        self._fit_paused = not self._fit_paused
+        self._fit_worker.set_paused(self._fit_paused)
+        self.pause_fit_btn.setText("继续" if self._fit_paused else "暂停")
+        if self._fit_paused:
+            self.fit_status_lbl.setText("拟合已暂停，点击“继续”恢复后台计算")
+        else:
+            self.fit_status_lbl.setText("已恢复后台 Origin 拟合...")
+
+    def _stop_origin_fit(self) -> None:
+        if self._fit_worker is None:
+            return
+        self._fit_worker.cancel()
+        self.pause_fit_btn.setEnabled(False)
+        self.stop_fit_btn.setEnabled(False)
+        self.fit_status_lbl.setText("正在安全停止拟合任务...")
+
+    def _update_queue_cell(self, path: Path, status_text: str, tip: str = "") -> None:
+        try:
+            r = self._paths.index(path)
+        except ValueError:
+            return
+        if r < self.fit_queue_table.rowCount():
+            it = self.fit_queue_table.item(r, 2)
+            if it is None:
+                it = QTableWidgetItem(status_text)
+                self.fit_queue_table.setItem(r, 2, it)
+            else:
+                it.setText(status_text)
+            if tip:
+                it.setToolTip(tip)
+
     def _on_series_ready(self, series: MsdSeries) -> None:
         self._series_cache[(series.path, self._model_name)] = series
         self._fit_status_map[(series.path, self._model_name)] = ("已完成", "")
-        self._refresh_all_views()
+        self._fit_done_files += 1
+        pct = int(round(100.0 * self._fit_done_files / max(1, self._fit_total_files)))
+        self.overall_fit_bar.setValue(min(100, pct))
+        self.overall_fit_lbl.setText(f"总进度：{self._fit_done_files} / {self._fit_total_files} 份样品 ({pct}%)")
+        self._update_queue_cell(series.path, "已完成")
+        self._rebuild_legend_pills()
+        self._redraw_chart()
+        self._rebuild_fit_table()
 
     def _on_fit_progress(self, path: Path, done: int, total: int) -> None:
         self._fit_status_map[(path, self._model_name)] = (f"{done}/{total}", "")
-        self.fit_status_lbl.setText(f"Origin 拟合中：{sample_display_name(path)} ({done}/{total})")
-        self._rebuild_fit_queue_table()
+        pct = int(round(100.0 * done / max(1, total)))
+        self.current_fit_bar.setValue(min(100, pct))
+        self.current_fit_lbl.setText(f"当前样品：{sample_display_name(path)} ({done}/{total} · {pct}%)")
+        self._update_queue_cell(path, f"{done}/{total}")
 
     def _on_fit_error(self, path: Path, message: str) -> None:
         self._fit_status_map[(path, self._model_name)] = ("失败", message)
-        self.fit_status_lbl.setText(f"拟合失败 ({sample_display_name(path)})：{message}")
-        self._rebuild_fit_queue_table()
+        self.fit_status_lbl.setText(f"拟合提示 ({sample_display_name(path)})：{message}")
+        self._update_queue_cell(path, "失败", message)
 
     def _rebuild_fit_queue_table(self) -> None:
         self.fit_queue_table.setRowCount(len(self._paths))
@@ -1145,6 +1416,10 @@ class MsdAnalysisPage(QWidget):
             self._fit_worker.deleteLater()
             self._fit_worker = None
         self.run_fit_btn.setEnabled(True)
+        self.pause_fit_btn.setEnabled(False)
+        self.pause_fit_btn.setText("暂停")
+        self.stop_fit_btn.setEnabled(False)
+        self.fit_progress_box.hide()
         cached = sum(1 for p in self._paths if (p, self._model_name) in self._series_cache)
         if cached > 0:
             self.fit_status_lbl.setText(f"Origin {self._model_name} 拟合完成：{cached}/{len(self._paths)} 份样品就绪")
@@ -1201,6 +1476,9 @@ class MsdAnalysisPage(QWidget):
                     f"border: 1px dashed {pal.card_border}; border-radius: 13px; padding: 2px 10px; }}"
                 )
             btn.clicked.connect(lambda _=False, path=p: self._toggle_sample_visible(path))
+            btn.setContextMenuPolicy(Qt.CustomContextMenu)
+            btn.customContextMenuRequested.connect(lambda _pos, path=p: self._pick_color_for_path(path))
+            btn.setToolTip("左键：切换显隐；右键：修改此曲线颜色")
             self.legend_layout.addWidget(btn)
             self._legend_pills.append((p, btn))
         self.legend_layout.addStretch(1)
@@ -1212,15 +1490,32 @@ class MsdAnalysisPage(QWidget):
             self._visible_paths.add(path)
         self._refresh_all_views()
 
-    def _pick_sample_color(self) -> None:
-        if not self._paths:
+    def _pick_color_for_path(self, target: Path) -> None:
+        if target not in self._paths:
             return
-        target = next((p for p in self._paths if p in self._visible_paths), self._paths[0])
         idx = self._paths.index(target)
-        cur_color, marker, hollow = style_for_series(idx, self._palette_key(), self._symbol_key(), self._style_overrides.get(target))
+        _, marker, hollow = style_for_series(idx, self._palette_key(), self._symbol_key(), self._style_overrides.get(target))
         chosen = QColorDialog.getColor(parent=self, title=f"选择 {sample_display_name(target)} 颜色")
         if chosen.isValid():
             self._style_overrides[target] = (chosen.name(), marker, hollow)
+            self._refresh_all_views()
+
+    def _open_curve_style_dialog(self) -> None:
+        if not self._paths:
+            QMessageBox.information(self, "暂无曲线", "请先导入剖面 CSV。")
+            return
+        dlg = _CurveStyleDialog(
+            self._paths,
+            self._visible_paths,
+            self._palette_key(),
+            self._symbol_key(),
+            self._style_overrides,
+            parent=self,
+        )
+        if dlg.exec() == QDialog.Accepted:
+            vis, ov = dlg.result_styles()
+            self._visible_paths = vis
+            self._style_overrides = ov
             self._refresh_all_views()
 
     # ---- Scale & Range Presets ----
@@ -1229,6 +1524,16 @@ class MsdAnalysisPage(QWidget):
         self._x_scale = "log" if self.btn_x_log.isChecked() else "linear"
         self._y_scale = "log" if self.btn_y_log.isChecked() else "linear"
         self._redraw_chart()
+        self._rebuild_fit_table()
+
+    def _on_fit_space_changed(self, idx: int) -> None:
+        self._fit_in_axis_space = idx == 1
+        self._redraw_chart()
+        self._rebuild_fit_table()
+
+    def _on_create_mode_toggled(self, checked: bool) -> None:
+        self._create_interval_mode = bool(checked)
+        self.canvas.setCursor(Qt.CrossCursor if checked else Qt.ArrowCursor)
 
     def _preset_auto_range(self) -> None:
         for ed in (self.xmin_edit, self.xmax_edit, self.ymin_edit, self.ymax_edit):
@@ -1310,47 +1615,168 @@ class MsdAnalysisPage(QWidget):
         self._redraw_chart()
         self._rebuild_fit_table()
 
-    # ---- Drag-to-Create Interval on Canvas ----
+    # ---- Smart Interval Drag / Edge Resize / Create on Canvas ----
+
+    def _hit_test_interval(self, event) -> tuple[str | None, int | None]:
+        """Return ``(action, interval_index)`` with smart overlap priority:
+        active interval first, then narrower interval (so inner intervals are never buried), then later index.
+        """
+        if event.inaxes is None or event.x is None or not self._intervals:
+            return None, None
+        ax = event.inaxes
+        is_log_x = self._x_scale == "log"
+        edge_tol_px = 9.0
+
+        edge_hits: list[tuple[tuple[int, float, int], str, int]] = []
+        body_hits: list[tuple[tuple[int, float, int], str, int]] = []
+
+        for idx, intv in enumerate(self._intervals):
+            if not intv.enabled:
+                continue
+            lo = min(intv.start_ns, intv.end_ns)
+            hi = max(intv.start_ns, intv.end_ns)
+            if is_log_x and hi <= 0:
+                continue
+            draw_lo = max(1e-4, lo) if is_log_x else lo
+            px_lo = float(ax.transData.transform((draw_lo, 0.0))[0])
+            px_hi = float(ax.transData.transform((hi, 0.0))[0])
+            width = max(1e-9, hi - draw_lo)
+            prio = (0 if idx == self._active_interval_idx else 1, width, -idx)
+
+            d_lo = abs(float(event.x) - px_lo)
+            d_hi = abs(float(event.x) - px_hi)
+            if d_lo <= edge_tol_px or d_hi <= edge_tol_px:
+                act = "resize_start" if d_lo <= d_hi else "resize_end"
+                edge_hits.append((prio, act, idx))
+            elif px_lo < float(event.x) < px_hi:
+                body_hits.append((prio, "move", idx))
+
+        if edge_hits:
+            edge_hits.sort(key=lambda item: item[0])
+            return edge_hits[0][1], edge_hits[0][2]
+        if body_hits:
+            body_hits.sort(key=lambda item: item[0])
+            return body_hits[0][1], body_hits[0][2]
+        return None, None
 
     def _on_canvas_press(self, event) -> None:
         if event.inaxes is None or event.button != 1 or event.xdata is None:
             return
-        self._drag_start_x = float(event.xdata)
+        if self._create_interval_mode:
+            self._drag_mode = "create"
+            self._drag_start_x = float(event.xdata)
+            return
+
+        act, idx = self._hit_test_interval(event)
+        if act is not None and idx is not None:
+            self._active_interval_idx = idx
+            self._drag_mode = act
+            self._drag_interval_idx = idx
+            self._drag_start_x = float(event.xdata)
+            intv = self._intervals[idx]
+            self._drag_orig_bounds = (min(intv.start_ns, intv.end_ns), max(intv.start_ns, intv.end_ns))
+            self.canvas.setCursor(Qt.SizeHorCursor if act != "move" else Qt.ClosedHandCursor)
+            self._redraw_chart()
 
     def _on_canvas_move(self, event) -> None:
-        if self._drag_start_x is None or event.inaxes is None or event.xdata is None:
+        if event.inaxes is None or event.xdata is None:
             return
-        if self._drag_span is not None:
-            try:
-                self._drag_span.remove()
-            except Exception:
-                pass
-            self._drag_span = None
-        lo = min(self._drag_start_x, float(event.xdata))
-        hi = max(self._drag_start_x, float(event.xdata))
-        self._drag_span = event.inaxes.axvspan(lo, hi, color="#25e69f", alpha=0.20, zorder=5)
-        self.canvas.draw_idle()
+        if self._drag_mode is None:
+            if self._create_interval_mode:
+                self.canvas.setCursor(Qt.CrossCursor)
+                return
+            act, _ = self._hit_test_interval(event)
+            if act in ("resize_start", "resize_end"):
+                self.canvas.setCursor(Qt.SizeHorCursor)
+            elif act == "move":
+                self.canvas.setCursor(Qt.OpenHandCursor)
+            else:
+                self.canvas.setCursor(Qt.ArrowCursor)
+            return
+
+        if self._drag_mode == "create" and self._drag_start_x is not None:
+            if self._drag_span is not None:
+                try:
+                    self._drag_span.remove()
+                except Exception:
+                    pass
+                self._drag_span = None
+            lo = min(self._drag_start_x, float(event.xdata))
+            hi = max(self._drag_start_x, float(event.xdata))
+            self._drag_span = event.inaxes.axvspan(lo, hi, color="#25e69f", alpha=0.22, zorder=5)
+            self.canvas.draw_idle()
+            return
+
+        if (
+            self._drag_interval_idx is not None
+            and self._drag_orig_bounds is not None
+            and self._drag_start_x is not None
+            and 0 <= self._drag_interval_idx < len(self._intervals)
+        ):
+            orig_lo, orig_hi = self._drag_orig_bounds
+            cur_x = float(event.xdata)
+            is_log_x = self._x_scale == "log"
+            min_gap = 1e-3
+            if self._drag_mode == "move":
+                if is_log_x and self._drag_start_x > 0 and cur_x > 0 and orig_lo > 0:
+                    ratio = cur_x / self._drag_start_x
+                    new_lo, new_hi = max(1e-4, orig_lo * ratio), max(2e-4, orig_hi * ratio)
+                else:
+                    dx = cur_x - self._drag_start_x
+                    new_lo, new_hi = orig_lo + dx, orig_hi + dx
+                    if is_log_x and new_lo <= 1e-4:
+                        shift = 1e-4 - new_lo
+                        new_lo += shift
+                        new_hi += shift
+            elif self._drag_mode == "resize_start":
+                new_lo = min(cur_x, orig_hi - min_gap)
+                if is_log_x:
+                    new_lo = max(1e-4, new_lo)
+                new_hi = orig_hi
+            else:
+                new_lo = orig_lo
+                new_hi = max(cur_x, orig_lo + min_gap)
+
+            intv = self._intervals[self._drag_interval_idx]
+            intv.start_ns = round(new_lo, 3)
+            intv.end_ns = round(new_hi, 3)
+            self._redraw_chart()
 
     def _on_canvas_release(self, event) -> None:
-        if self._drag_start_x is None:
+        if self._drag_mode is None:
             return
+        mode = self._drag_mode
         start_x = self._drag_start_x
+        self._drag_mode = None
         self._drag_start_x = None
+        self._drag_interval_idx = None
+        self._drag_orig_bounds = None
+
         if self._drag_span is not None:
             try:
                 self._drag_span.remove()
             except Exception:
                 pass
             self._drag_span = None
-        if event.inaxes is None or event.xdata is None:
+
+        if mode == "create":
+            self.drag_create_btn.setChecked(False)
+            self.canvas.setCursor(Qt.ArrowCursor)
+            if event.inaxes is not None and event.xdata is not None and start_x is not None:
+                end_x = float(event.xdata)
+                if abs(end_x - start_x) >= 1e-3:
+                    lo, hi = sorted((start_x, end_x))
+                    self._intervals.append(LinearFitInterval(f"拖选区间 R{len(self._intervals) + 1}", round(lo, 3), round(hi, 3), True))
+                    self._active_interval_idx = len(self._intervals) - 1
+                    self._rebuild_interval_cards()
+                    self._redraw_chart()
+                    self._rebuild_fit_table()
+                    return
             self.canvas.draw_idle()
             return
-        end_x = float(event.xdata)
-        if abs(end_x - start_x) < 1e-3:
-            self.canvas.draw_idle()
-            return
-        lo, hi = sorted((start_x, end_x))
-        self._intervals.append(LinearFitInterval(f"拖选区间 R{len(self._intervals) + 1}", round(lo, 3), round(hi, 3), True))
+
+        # Finished moving or resizing an existing interval -> sync cards & OLS table
+        self.canvas.setCursor(Qt.ArrowCursor)
         self._rebuild_interval_cards()
         self._redraw_chart()
         self._rebuild_fit_table()
@@ -1414,16 +1840,18 @@ class MsdAnalysisPage(QWidget):
             point_skip=int(self.point_skip_spin.value()),
             title=f"MSD 扩散演化 · {self._model_name}",
             annotate_fits=False,
+            fit_in_axis_space=self._fit_in_axis_space,
+            active_interval_index=self._active_interval_idx,
             chart_font=self._chart_font,
             foreground=pal.canvas_fg,
             grid_color=pal.canvas_grid,
             bg_color=pal.canvas_bg,
         )
+        self._msd_ax = ax
         if hidden_total > 0:
             detail = "；".join(hidden_notes[:4])
-            self.log_warn_lbl.setText(
-                f"对数坐标下已自动隐藏 {hidden_total} 个非正数据点（{detail}）。原始空间线性回归与下方结果表不受影响。"
-            )
+            mode_note = "当前坐标空间拟合仅使用正值数据点。" if self._fit_in_axis_space else "原始空间线性回归与下方结果表不受影响。"
+            self.log_warn_lbl.setText(f"对数坐标下已自动隐藏 {hidden_total} 个非正数据点（{detail}）。{mode_note}")
             self.log_warn_banner.setVisible(True)
         else:
             self.log_warn_banner.setVisible(False)
@@ -1431,7 +1859,22 @@ class MsdAnalysisPage(QWidget):
 
     def _rebuild_fit_table(self) -> None:
         entries = self._visible_series_entries()
-        rows: list[tuple[str, str, str, int, float, float, float, float]] = []
+        use_log_x = self._fit_in_axis_space and self._x_scale == "log"
+        use_log_y = self._fit_in_axis_space and self._y_scale == "log"
+        if use_log_x and use_log_y:
+            self.fit_table.setHorizontalHeaderLabels(
+                ["区间", "样品", "时间范围 (ns)", "有效 N", "扩散指数 α (log-log)", "截距 log₁₀(A)", "R²", "模型说明"]
+            )
+        elif use_log_x or use_log_y:
+            self.fit_table.setHorizontalHeaderLabels(
+                ["区间", "样品", "时间范围 (ns)", "有效 N", "斜率 k (对数空间)", "截距 b", "R²", "拟合空间"]
+            )
+        else:
+            self.fit_table.setHorizontalHeaderLabels(
+                ["区间", "样品", "时间范围 (ns)", "有效 N", "斜率 k (µm²/ns)", "截距 b (µm²)", "R²", "D = k/2 (cm²/s)"]
+            )
+
+        rows: list[tuple[str, str, str, int, float, float, float, str]] = []
         for intv in self._intervals:
             if not intv.enabled:
                 continue
@@ -1445,7 +1888,16 @@ class MsdAnalysisPage(QWidget):
                     hi,
                     interval_name=intv.name,
                     sample_name=sample_display_name(s.path),
+                    x_scale=self._x_scale,
+                    y_scale=self._y_scale,
+                    fit_in_axis_space=self._fit_in_axis_space,
                 )
+                if res.is_raw_linear:
+                    extra = f"{res.diffusivity_cm2_s:.4g}" if math.isfinite(res.diffusivity_cm2_s) else "--"
+                elif res.is_log_log:
+                    extra = f"幂律 α={res.slope:.3f}" if math.isfinite(res.slope) else "--"
+                else:
+                    extra = f"X:{res.x_scale}/Y:{res.y_scale}"
                 rows.append((
                     res.interval_name,
                     res.sample_name,
@@ -1454,7 +1906,7 @@ class MsdAnalysisPage(QWidget):
                     res.slope,
                     res.intercept,
                     res.r_squared,
-                    res.diffusivity_cm2_s,
+                    extra,
                 ))
         self._last_fit_rows = rows
         self.fit_table.setRowCount(len(rows))
@@ -1467,7 +1919,7 @@ class MsdAnalysisPage(QWidget):
                 f"{row[4]:.5g}" if math.isfinite(row[4]) else "--",
                 f"{row[5]:.5g}" if math.isfinite(row[5]) else "--",
                 f"{row[6]:.4f}" if math.isfinite(row[6]) else "--",
-                f"{row[7]:.4g}" if math.isfinite(row[7]) else "--",
+                row[7],
             ]
             for c, txt in enumerate(vals):
                 self.fit_table.setItem(r, c, QTableWidgetItem(txt))
@@ -1475,7 +1927,7 @@ class MsdAnalysisPage(QWidget):
     def _copy_fit_table(self) -> None:
         if not self._last_fit_rows:
             return
-        headers = ["区间", "样品", "时间范围(ns)", "有效N", "斜率k(um2/ns)", "截距b(um2)", "R2", "D=k/2(cm2/s)"]
+        headers = [self.fit_table.horizontalHeaderItem(c).text() for c in range(self.fit_table.columnCount())]
         lines = ["\t".join(headers)]
         for row in self._last_fit_rows:
             lines.append("\t".join([
@@ -1483,7 +1935,7 @@ class MsdAnalysisPage(QWidget):
                 f"{row[4]:.6g}" if math.isfinite(row[4]) else "",
                 f"{row[5]:.6g}" if math.isfinite(row[5]) else "",
                 f"{row[6]:.5f}" if math.isfinite(row[6]) else "",
-                f"{row[7]:.6g}" if math.isfinite(row[7]) else "",
+                row[7],
             ]))
         QApplication.clipboard().setText("\n".join(lines))
         self.fit_status_lbl.setText("已将线性回归结果表复制到剪贴板（可直接粘贴至 Origin / Excel）")
@@ -1495,9 +1947,10 @@ class MsdAnalysisPage(QWidget):
         out_path, _ = QFileDialog.getSaveFileName(self, "导出拟合结果 CSV", "msd_linear_fits.csv", "CSV 文件 (*.csv)")
         if not out_path:
             return
+        headers = [self.fit_table.horizontalHeaderItem(c).text() for c in range(self.fit_table.columnCount())]
         with Path(out_path).open("w", encoding="utf-8-sig", newline="") as f:
             writer = csv.writer(f)
-            writer.writerow(["区间", "样品", "时间范围(ns)", "有效N", "斜率k(um2/ns)", "截距b(um2)", "R2", "D=k/2(cm2/s)"])
+            writer.writerow(headers)
             for row in self._last_fit_rows:
                 writer.writerow(row)
         self.fit_status_lbl.setText(f"已导出拟合结果：{Path(out_path).name}")
@@ -1539,6 +1992,7 @@ class MsdAnalysisPage(QWidget):
             point_skip=int(self.point_skip_spin.value()),
             title=title,
             annotate_fits=annotate,
+            fit_in_axis_space=self._fit_in_axis_space,
             chart_font=self._chart_font,
             foreground=fg,
             grid_color=grid,

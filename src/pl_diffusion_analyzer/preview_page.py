@@ -44,6 +44,7 @@ from qfluentwidgets import (
     IndeterminateProgressBar,
     LineEdit,
     PrimaryPushButton,
+    ProgressBar,
     PushButton,
     SimpleCardWidget,
     Slider,
@@ -313,8 +314,9 @@ class PlImageCanvas(FigureCanvas):
         self.figure.clear()
         self.figure.patch.set_facecolor(pal.canvas_bg)
         ax = self.figure.add_subplot(111)
-        self.figure.subplots_adjust(left=0.11, right=0.84, top=0.90, bottom=0.12)
+        self.figure.subplots_adjust(left=0.06, right=0.92, top=0.89, bottom=0.13)
         ax.set_facecolor("#000000")
+        ax.set_anchor("C")
         self._ax = ax
 
         cmap = EMERALD_CMAP if self._cmap_name == "emerald" else self._cmap_name
@@ -570,6 +572,8 @@ class PreviewExportPage(QWidget):
         self._scrub_timer.setSingleShot(True)
         self._scrub_timer.setInterval(35)
         self._scrub_timer.timeout.connect(self._flush_scrub_preview)
+        self._batch_total: int = 0
+        self._batch_done: int = 0
         self._cards: list[tuple[SimpleCardWidget, str | None]] = []
         self._seg_buttons: list[TogglePushButton] = []
 
@@ -602,6 +606,28 @@ class PreviewExportPage(QWidget):
         center_layout = QVBoxLayout(center_col)
         center_layout.setContentsMargins(4, 0, 4, 0)
         center_layout.setSpacing(10)
+
+        # Prominent batch export progress banner
+        self.batch_banner = QFrame()
+        self.batch_banner.setObjectName("subPanel")
+        bb_layout = QVBoxLayout(self.batch_banner)
+        bb_layout.setContentsMargins(12, 8, 12, 8)
+        bb_layout.setSpacing(6)
+        bb_top = QHBoxLayout()
+        bb_top.setSpacing(8)
+        self.batch_banner_title = StrongBodyLabel("正在批量导出剖面 CSV...")
+        self.batch_banner_stop_btn = PushButton("停止导出")
+        self.batch_banner_stop_btn.setFixedHeight(26)
+        self.batch_banner_stop_btn.clicked.connect(self._stop_batch_export)
+        bb_top.addWidget(self.batch_banner_title, 1)
+        bb_top.addWidget(self.batch_banner_stop_btn)
+        bb_layout.addLayout(bb_top)
+        self.batch_progress_bar = ProgressBar(self.batch_banner)
+        self.batch_progress_bar.setRange(0, 100)
+        self.batch_progress_bar.setValue(0)
+        bb_layout.addWidget(self.batch_progress_bar)
+        self.batch_banner.hide()
+        center_layout.addWidget(self.batch_banner)
 
         # Non-blocking completion toast banner
         self.toast_bar = QFrame()
@@ -1141,6 +1167,9 @@ class PreviewExportPage(QWidget):
             pb.setStyleSheet(p_css)
         self.active_sample_pill.setStyleSheet(pill_badge_qss(pal, kind="accent"))
         self.track_status_pill.setStyleSheet(pill_badge_qss(pal, kind="info"))
+        self.batch_banner.setStyleSheet(
+            f"QFrame {{ background-color: {pal.card_bg}; border: 1.5px solid {ACCENT_HEX}; border-radius: 8px; }}"
+        )
         self.image_canvas.refresh_theme()
         self.profile_canvas.refresh_theme()
 
@@ -1343,6 +1372,7 @@ class PreviewExportPage(QWidget):
     def _snap_peak_time(self) -> None:
         if self._active_path is None:
             return
+        self._scrub_timer.stop()
         cfg = self._config()
         path = self._active_path
         cache_key = (path, cfg.bin_pix2, round(cfg.step_ns, 6), cfg.display_channel_offset)
@@ -1413,11 +1443,16 @@ class PreviewExportPage(QWidget):
         self.log(f"峰值时刻检测失败 ({path.name})：{message}")
 
     def _apply_loaded_peak(self, path: Path, peak_t: float, frame: PreviewFrame, cfg: BatchConfig) -> None:
+        self._scrub_timer.stop()
         self._active_peak_time_ns = peak_t
         self.time_slider.blockSignals(True)
-        self.time_slider.setRange(-int(self.pre_peak_spin.value()), max(20, int(round(self.length_ns_spin.value() / cfg.step_ns))))
+        min_tick = -int(self.pre_peak_spin.value())
+        max_tick = max(20, int(round(self.length_ns_spin.value() / cfg.step_ns)))
+        self.time_slider.setRange(min_tick, max_tick)
         self.time_slider.setValue(0)
         self.time_slider.blockSignals(False)
+        self.time_slider.update()
+        self.time_slider.repaint()
         self.preview_time_edit.setText(f"{peak_t:.2f}")
         fkey = (path, round(peak_t, 4), cfg.bin_pix2, round(cfg.step_ns, 6))
         self._frame_cache[fkey] = frame
@@ -1446,6 +1481,18 @@ class PreviewExportPage(QWidget):
 
     def _apply_manual_preview_time(self) -> None:
         self._scrub_timer.stop()
+        if self._active_peak_time_ns is not None:
+            try:
+                t_val = float(self.preview_time_edit.text().strip())
+                step = max(1e-6, float(self.step_ns_spin.value()))
+                offset = int(round((t_val - self._active_peak_time_ns) / step))
+                clamped = min(max(offset, self.time_slider.minimum()), self.time_slider.maximum())
+                self.time_slider.blockSignals(True)
+                self.time_slider.setValue(clamped)
+                self.time_slider.blockSignals(False)
+                self.time_slider.update()
+            except ValueError:
+                pass
         self._refresh_current_frame(is_peak=False)
 
     def _refresh_current_frame(self, *, is_peak: bool = False) -> None:
@@ -1720,6 +1767,11 @@ class PreviewExportPage(QWidget):
             return
         cfg = self._config()
         self.toast_bar.hide()
+        self._batch_total = len(targets)
+        self._batch_done = 0
+        self.batch_banner_title.setText(f"批量导出已启动：共 {self._batch_total} 份样品 · 准备处理 {targets[0].name}")
+        self.batch_progress_bar.setValue(0)
+        self.batch_banner.show()
         self._set_running(True)
         thread = self._worker_thread = QThread(self)
         worker = self._worker = BatchWorker(targets, cfg)
@@ -1745,6 +1797,17 @@ class PreviewExportPage(QWidget):
 
     def _on_batch_progress(self, res: BatchResult) -> None:
         self.results[res.input_path] = res
+        if res.status == BatchItemStatus.RUNNING:
+            self.batch_banner_title.setText(
+                f"批量导出进行中 ({self._batch_done}/{self._batch_total})：正在处理 {res.input_path.name}..."
+            )
+        elif res.status in (BatchItemStatus.DONE, BatchItemStatus.ERROR, BatchItemStatus.CANCELLED):
+            self._batch_done += 1
+            pct = int(round(100.0 * self._batch_done / max(1, self._batch_total)))
+            self.batch_progress_bar.setValue(min(100, pct))
+            self.batch_banner_title.setText(
+                f"批量导出进行中 ({self._batch_done}/{self._batch_total} · {pct}%)：已完成 {res.input_path.name}"
+            )
         for r in range(self.queue_table.rowCount()):
             fitem = self.queue_table.item(r, 1)
             if fitem is not None and Path(fitem.data(Qt.UserRole)) == res.input_path:
@@ -1760,6 +1823,7 @@ class PreviewExportPage(QWidget):
     def _on_batch_finished(self) -> None:
         self._worker_thread = None
         self._worker = None
+        self.batch_banner.hide()
         self._set_running(False)
         exported_csvs = [
             r.output_path for r in self.results.values()

@@ -128,6 +128,18 @@ def test_msd_raw_space_ols_and_log_hidden_count(tmp_path: Path) -> None:
     assert hidden == 2  # t=-0.5 and t=0.0 are non-positive on log X
     assert len(notes) == 1
 
+    # Log-log axis-space power-law fitting: MSD = 0.2 * t^0.75 -> slope alpha == 0.75
+    t_pow = np.array([0.2, 0.5, 1.0, 2.0, 4.0], dtype=np.float64)
+    y_pow = 0.2 * np.power(t_pow, 0.75)
+    log_fit = fit_linear_interval(
+        t_pow, y_pow, 0.2, 4.0,
+        interval_name="LogR1", sample_name="S1",
+        x_scale="log", y_scale="log", fit_in_axis_space=True,
+    )
+    assert log_fit.is_log_log
+    assert log_fit.slope == pytest.approx(0.75, rel=1e-5)
+    assert log_fit.r_squared == pytest.approx(1.0, rel=1e-5)
+
 
 def test_main_window_v2_offscreen_workflow(qt_app, tmp_path: Path) -> None:
     win = create_main_window()
@@ -171,8 +183,17 @@ def test_main_window_v2_offscreen_workflow(qt_app, tmp_path: Path) -> None:
     win.msd_page._preset_log_log()
     assert not win.msd_page.log_warn_banner.isHidden()
 
-    # Fast in-place redraw + frame cache verification on Page 1
+    # Axis-space fitting toggle on log-log axes
+    win.msd_page._on_fit_space_changed(1)
+    assert win.msd_page._fit_in_axis_space is True
+    assert "扩散指数" in win.msd_page.fit_table.horizontalHeaderItem(4).text()
+    win.msd_page._on_fit_space_changed(0)
+
+    # Fast in-place redraw + frame cache + peak slider reset verification on Page 1
     win.switch_page(0)
+    win.preview_page.time_slider.setValue(5)
+    win.preview_page._snap_peak_time()
+    assert win.preview_page.time_slider.value() == 0
     win.preview_page._refresh_current_frame(is_peak=False)
     assert len(win.preview_page._frame_cache) >= 1
 
