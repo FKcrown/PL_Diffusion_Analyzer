@@ -107,8 +107,8 @@ class SettingsPage(QScrollArea):
         self._cards: list[SimpleCardWidget] = []
 
         self.theme_combo = ComboBox(host)
-        self.theme_combo.addItems(["自动 (跟随系统)", "浅色工作室", "深色实验室"])
-        self.theme_combo.setFixedWidth(168)
+        self.theme_combo.addItems(["自动", "深色", "浅色"])
+        self.theme_combo.setFixedWidth(140)
         self.theme_combo.currentIndexChanged.connect(self._on_theme_changed)
         c_theme = _SettingRowCard(
             "应用主题",
@@ -135,11 +135,12 @@ class SettingsPage(QScrollArea):
 
         # Group 2: Help & About
         lay.addWidget(StrongBodyLabel("帮助与关于", host))
-        tour_btn = PushButton("启动 6 步交互引导", host)
+        tour_btn = PushButton("启动引导", host)
+        tour_btn.setIcon(FluentIcon.HELP)
         tour_btn.clicked.connect(lambda: self._win.tour_overlay.start(0))
         c_tour = _SettingRowCard(
             "新手交互引导",
-            "重新高亮演示 SDT 直通导入、二维斜线追踪、导出核查与 Origin MSD 拟合流程",
+            "高亮演示 SDT 直通导入、二维斜线追踪、导出核查与 Origin MSD 拟合流程",
             tour_btn,
             host,
         )
@@ -160,7 +161,7 @@ class SettingsPage(QScrollArea):
         self.setWidget(host)
 
     def _on_theme_changed(self, idx: int) -> None:
-        self._win.set_theme_mode(["auto", "light", "dark"][idx] if 0 <= idx <= 2 else "auto")
+        self._win.set_theme_mode(["auto", "dark", "light"][idx] if 0 <= idx <= 2 else "auto")
 
     def _on_mica_toggled(self, checked: bool) -> None:
         if not MainWindow._is_headless():
@@ -346,13 +347,13 @@ class MainWindow(MSFluentWindow):
 
     def set_theme_mode(self, mode: str) -> None:
         normalized = mode.strip().lower()
-        if normalized == "light":
-            self._theme_mode = "light"
-            setTheme(Theme.LIGHT)
-            combo_idx = 1
-        elif normalized == "dark":
+        if normalized == "dark":
             self._theme_mode = "dark"
             setTheme(Theme.DARK)
+            combo_idx = 1
+        elif normalized == "light":
+            self._theme_mode = "light"
+            setTheme(Theme.LIGHT)
             combo_idx = 2
         else:
             self._theme_mode = "auto"
@@ -363,9 +364,10 @@ class MainWindow(MSFluentWindow):
         self.settings_page.theme_combo.blockSignals(False)
         setThemeColor(ACCENT_HEX)
         self._apply_theme_to_tree()
+        QTimer.singleShot(0, self._apply_theme_to_tree)
 
     def _apply_theme_to_tree(self) -> None:
-        pal = current_palette(qconfig.theme)
+        pal = current_palette()
         app = QApplication.instance()
         if app is not None:
             qpal = QPalette()

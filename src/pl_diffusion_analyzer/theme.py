@@ -1,13 +1,16 @@
 """Authentic WinUI 3 / Fluent Design 2 semantic theme system for PL Diffusion Analyzer v2.0.
 
-Designed for MSFluentWindow + Windows 11 Mica translucency, with crisp layered
-card elevation for both Light Studio and Dark Lab modes.
+Uses qfluentwidgets.isDarkTheme() so Theme.AUTO always resolves to the exact
+active Windows theme, provides minimalist WinUI 3 scrollbars, and exposes
+explicit segmented-button highlight helpers.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Iterable
+
+from qfluentwidgets import isDarkTheme
 
 
 ACCENT_HEX = "#25e69f"
@@ -25,6 +28,7 @@ class ThemePalette:
     mica_bg: str
     topbar_bg: str
     card_bg: str
+    solid_card_bg: str
     subtle_bg: str
     seg_bg: str
     card_border: str
@@ -42,6 +46,8 @@ class ThemePalette:
     warn_text: str
     log_bg: str
     track_color: str
+    scroll_thumb: str
+    scroll_thumb_hover: str
 
 
 PALETTES: dict[str, ThemePalette] = {
@@ -49,11 +55,12 @@ PALETTES: dict[str, ThemePalette] = {
         mode="light",
         mica_bg="#f3f4f6",
         topbar_bg="rgba(255, 255, 255, 0.72)",
-        card_bg="rgba(255, 255, 255, 0.82)",
-        subtle_bg="rgba(243, 246, 250, 0.82)",
-        seg_bg="rgba(15, 23, 42, 0.05)",
-        card_border="rgba(15, 23, 42, 0.075)",
-        strong_border="rgba(15, 23, 42, 0.18)",
+        card_bg="rgba(255, 255, 255, 0.84)",
+        solid_card_bg="#ffffff",
+        subtle_bg="rgba(243, 246, 250, 0.86)",
+        seg_bg="rgba(15, 23, 42, 0.055)",
+        card_border="rgba(15, 23, 42, 0.085)",
+        strong_border="rgba(15, 23, 42, 0.20)",
         text="#1f2328",
         text_secondary="#475467",
         caption="#667085",
@@ -61,22 +68,25 @@ PALETTES: dict[str, ThemePalette] = {
         accent_soft="rgba(37, 230, 159, 0.18)",
         canvas_bg="#ffffff",
         canvas_fg="#1f2328",
-        canvas_grid="#dde3ec",
+        canvas_grid="#d5dde8",
         warn_bg="#fff8eb",
         warn_border="#f59e0b",
         warn_text="#92400e",
         log_bg="#f8fafc",
         track_color=TRACK_CYAN_HEX,
+        scroll_thumb="rgba(15, 23, 42, 0.22)",
+        scroll_thumb_hover="rgba(15, 23, 42, 0.38)",
     ),
     "dark": ThemePalette(
         mode="dark",
         mica_bg="#202020",
         topbar_bg="rgba(32, 32, 32, 0.65)",
         card_bg="rgba(255, 255, 255, 0.048)",
+        solid_card_bg="#252930",
         subtle_bg="rgba(255, 255, 255, 0.032)",
-        seg_bg="rgba(255, 255, 255, 0.04)",
-        card_border="rgba(255, 255, 255, 0.075)",
-        strong_border="rgba(255, 255, 255, 0.16)",
+        seg_bg="rgba(255, 255, 255, 0.05)",
+        card_border="rgba(255, 255, 255, 0.08)",
+        strong_border="rgba(255, 255, 255, 0.18)",
         text="#f3f5f7",
         text_secondary="#cfd5dd",
         caption="#9aa3af",
@@ -84,31 +94,39 @@ PALETTES: dict[str, ThemePalette] = {
         accent_soft="rgba(37, 230, 159, 0.18)",
         canvas_bg="#1c1f24",
         canvas_fg="#e5e9f0",
-        canvas_grid="#323842",
+        canvas_grid="#353c47",
         warn_bg="rgba(245, 158, 11, 0.14)",
         warn_border="rgba(245, 158, 11, 0.45)",
         warn_text="#fcd34d",
         log_bg="#181b20",
         track_color=TRACK_CYAN_DARK_HEX,
+        scroll_thumb="rgba(255, 255, 255, 0.22)",
+        scroll_thumb_hover="rgba(255, 255, 255, 0.38)",
     ),
 }
 
 
-def normalize_theme(theme: Any) -> str:
-    value = getattr(theme, "value", theme)
-    return "dark" if str(value).strip().lower() == "dark" else "light"
+def normalize_theme(theme: Any = None) -> str:
+    """Resolve effective theme ('dark' or 'light'), properly honoring Theme.AUTO via isDarkTheme()."""
+    if theme is not None:
+        raw = str(getattr(theme, "value", theme)).strip().lower()
+        if raw == "dark":
+            return "dark"
+        if raw == "light":
+            return "light"
+    return "dark" if isDarkTheme() else "light"
 
 
-def current_palette(theme: Any) -> ThemePalette:
+def current_palette(theme: Any = None) -> ThemePalette:
     return PALETTES[normalize_theme(theme)]
 
 
 def root_qss(pal: ThemePalette) -> str:
     hover_accent = ACCENT_HOVER_DARK if pal.mode == "dark" else ACCENT_HOVER_LIGHT
-    btn_bg = "rgba(255, 255, 255, 0.06)" if pal.mode == "dark" else "rgba(255, 255, 255, 0.85)"
-    btn_hover = "rgba(255, 255, 255, 0.10)" if pal.mode == "dark" else "rgba(241, 245, 249, 0.95)"
-    btn_pressed = "rgba(255, 255, 255, 0.04)" if pal.mode == "dark" else "rgba(226, 232, 240, 0.95)"
-    btn_border = "rgba(255, 255, 255, 0.10)" if pal.mode == "dark" else "rgba(15, 23, 42, 0.11)"
+    btn_bg = "rgba(255, 255, 255, 0.06)" if pal.mode == "dark" else "rgba(255, 255, 255, 0.88)"
+    btn_hover = "rgba(255, 255, 255, 0.11)" if pal.mode == "dark" else "rgba(241, 245, 249, 0.96)"
+    btn_pressed = "rgba(255, 255, 255, 0.04)" if pal.mode == "dark" else "rgba(226, 232, 240, 0.96)"
+    btn_border = "rgba(255, 255, 255, 0.11)" if pal.mode == "dark" else "rgba(15, 23, 42, 0.12)"
     return f"""
     QSplitter, QSplitter::handle {{
         background-color: transparent;
@@ -143,6 +161,10 @@ def root_qss(pal: ThemePalette) -> str:
         background-color: transparent;
     }}
     StrongBodyLabel {{
+        color: {pal.text};
+        background-color: transparent;
+    }}
+    TitleLabel {{
         color: {pal.text};
         background-color: transparent;
     }}
@@ -185,6 +207,45 @@ def root_qss(pal: ThemePalette) -> str:
         color: {pal.caption};
         border: 1px solid {pal.card_border};
     }}
+    /* Minimalist WinUI 3 Scrollbars (Vertical & Horizontal) */
+    QScrollBar:vertical {{
+        background: transparent;
+        width: 7px;
+        margin: 2px 1px 2px 1px;
+    }}
+    QScrollBar::handle:vertical {{
+        background: {pal.scroll_thumb};
+        min-height: 28px;
+        border-radius: 3px;
+    }}
+    QScrollBar::handle:vertical:hover {{
+        background: {pal.scroll_thumb_hover};
+    }}
+    QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical,
+    QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical {{
+        background: transparent;
+        height: 0px;
+        border: none;
+    }}
+    QScrollBar:horizontal {{
+        background: transparent;
+        height: 7px;
+        margin: 1px 2px 1px 2px;
+    }}
+    QScrollBar::handle:horizontal {{
+        background: {pal.scroll_thumb};
+        min-width: 28px;
+        border-radius: 3px;
+    }}
+    QScrollBar::handle:horizontal:hover {{
+        background: {pal.scroll_thumb_hover};
+    }}
+    QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal,
+    QScrollBar::add-page:horizontal, QScrollBar::sub-page:horizontal {{
+        background: transparent;
+        width: 0px;
+        border: none;
+    }}
     """
 
 
@@ -226,6 +287,24 @@ def segment_button_qss(pal: ThemePalette) -> str:
         border: 1px solid {hover_accent};
     }}
     """
+
+
+def apply_toggle_accent(buttons: Iterable[Any], pal: ThemePalette | None = None) -> None:
+    """Explicitly style checked vs unchecked TogglePushButtons so accent highlight is never lost."""
+    p = pal or current_palette()
+    hover_accent = ACCENT_HOVER_DARK if p.mode == "dark" else ACCENT_HOVER_LIGHT
+    checked_css = (
+        f"TogglePushButton {{ min-height: 28px; padding: 3px 10px; border-radius: 6px; font-weight: 700; "
+        f"background-color: {ACCENT_HEX}; color: {ACCENT_TEXT_HEX}; border: 1px solid {ACCENT_HEX}; }}"
+        f"TogglePushButton:hover {{ background-color: {hover_accent}; color: {ACCENT_TEXT_HEX}; }}"
+    )
+    unchecked_css = (
+        f"TogglePushButton {{ min-height: 28px; padding: 3px 10px; border-radius: 6px; font-weight: 600; "
+        f"background-color: {p.seg_bg}; color: {p.text_secondary}; border: 1px solid {p.card_border}; }}"
+        f"TogglePushButton:hover {{ color: {p.text}; background-color: {p.subtle_bg}; }}"
+    )
+    for btn in buttons:
+        btn.setStyleSheet(checked_css if btn.isChecked() else unchecked_css)
 
 
 def primary_accent_qss() -> str:

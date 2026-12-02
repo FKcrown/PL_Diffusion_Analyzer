@@ -154,6 +154,7 @@ class LinearFitInterval:
     start_ns: float
     end_ns: float
     enabled: bool = True
+    color: str = ""
 
 
 @dataclass(frozen=True)
@@ -227,6 +228,10 @@ ORIGIN_SYMBOL_SETS: dict[str, tuple[str, tuple[tuple[str, bool], ...]]] = {
         "十字与星形 (+ × ∗ ★)",
         (("+", False), ("x", False), ("*", False), ("^", True), ("D", True), ("o", True)),
     ),
+    "all_circle": ("全实心圆 (●)", (("o", False),)),
+    "all_square": ("全实心方 (■)", (("s", False),)),
+    "all_hollow_circle": ("全空心圆 (○)", (("o", True),)),
+    "all_triangle": ("全实心三角 (▲)", (("^", False),)),
 }
 
 INTERVAL_STYLES: tuple[tuple[str, str, str], ...] = (
@@ -401,7 +406,8 @@ def render_msd_axes(
     for idx, intv in enumerate(intervals):
         if not intv.enabled:
             continue
-        band_color, ls, _ = INTERVAL_STYLES[idx % len(INTERVAL_STYLES)]
+        default_band_color, ls, _ = INTERVAL_STYLES[idx % len(INTERVAL_STYLES)]
+        band_color = intv.color.strip() if intv.color and intv.color.strip() else default_band_color
         lo = min(intv.start_ns, intv.end_ns)
         hi = max(intv.start_ns, intv.end_ns)
         if is_log_x and hi <= 0:

@@ -65,6 +65,7 @@ from .sdt_export import SdtOptions, convert_sdt
 from .theme import (
     ACCENT_HEX,
     OBLIQUE_CORAL_HEX,
+    apply_toggle_accent,
     card_qss,
     current_palette,
     pill_badge_qss,
@@ -291,11 +292,12 @@ class PlImageCanvas(FigureCanvas):
         self._title_obj = None
         self._fast_meta = None
         pal = current_palette(qconfig.theme)
-        self.setStyleSheet(f"background-color: {pal.canvas_bg};")
+        self.setAttribute(Qt.WA_TranslucentBackground, True)
+        self.setStyleSheet("background: transparent;")
         self.figure.clear()
-        self.figure.patch.set_facecolor(pal.canvas_bg)
+        self.figure.patch.set_facecolor("none")
         ax = self.figure.add_subplot(111)
-        ax.set_facecolor(pal.canvas_bg)
+        ax.set_facecolor("none")
         ax.set_title(message, fontfamily=self._chart_font, color=pal.caption, fontsize=11)
         ax.set_xticks([])
         ax.set_yticks([])
@@ -343,7 +345,8 @@ class PlImageCanvas(FigureCanvas):
         if self._preview is None:
             return
         pal = current_palette(qconfig.theme)
-        self.setStyleSheet(f"background-color: {pal.canvas_bg};")
+        self.setAttribute(Qt.WA_TranslucentBackground, True)
+        self.setStyleSheet("background: transparent;")
         img = self._preview.image
         vmin = int(np.min(img)) if img.size else 0
         vmax = int(np.max(img)) if img.size else 0
@@ -371,7 +374,7 @@ class PlImageCanvas(FigureCanvas):
             return
 
         self.figure.clear()
-        self.figure.patch.set_facecolor(pal.canvas_bg)
+        self.figure.patch.set_facecolor("none")
         ax = self.figure.add_subplot(111)
         self.figure.subplots_adjust(left=0.08, right=0.88, top=0.89, bottom=0.13)
         ax.set_facecolor("#000000")
@@ -522,11 +525,12 @@ class Profile1DCanvas(FigureCanvas):
     def clear_plot(self, message: str = "空间剖面预览") -> None:
         self._last_args = None
         pal = current_palette(qconfig.theme)
-        self.setStyleSheet(f"background-color: {pal.canvas_bg};")
+        self.setAttribute(Qt.WA_TranslucentBackground, True)
+        self.setStyleSheet("background: transparent;")
         self.figure.clear()
-        self.figure.patch.set_facecolor(pal.canvas_bg)
+        self.figure.patch.set_facecolor("none")
         ax = self.figure.add_subplot(111)
-        ax.set_facecolor(pal.canvas_bg)
+        ax.set_facecolor("none")
         ax.set_title(message, fontfamily=self._chart_font, color=pal.caption, fontsize=10)
         ax.set_xticks([])
         ax.set_yticks([])
@@ -551,11 +555,12 @@ class Profile1DCanvas(FigureCanvas):
             is_oblique=is_oblique, ref_y=ref_y, show_envelope=show_envelope, cursor_um=cursor_um,
         )
         pal = current_palette(qconfig.theme)
-        self.setStyleSheet(f"background-color: {pal.canvas_bg};")
+        self.setAttribute(Qt.WA_TranslucentBackground, True)
+        self.setStyleSheet("background: transparent;")
         self.figure.clear()
-        self.figure.patch.set_facecolor(pal.canvas_bg)
+        self.figure.patch.set_facecolor("none")
         ax = self.figure.add_subplot(111)
-        ax.set_facecolor(pal.canvas_bg)
+        ax.set_facecolor("none")
 
         sigma_est: float | None = None
         if show_envelope and ref_y is not None and len(ref_y) == len(x_um):
@@ -631,6 +636,7 @@ class PreviewExportPage(QWidget):
         self._peak_cache: dict[tuple[Path, int, float, int], tuple[float, PreviewFrame]] = {}
         self._frame_cache: OrderedDict[tuple[Path, float, int, float], PreviewFrame] = OrderedDict()
         self._pending_scrub_is_peak: bool = False
+        self._syncing_slider: bool = False
         self._scrub_timer = QTimer(self)
         self._scrub_timer.setSingleShot(True)
         self._scrub_timer.setInterval(35)
@@ -647,10 +653,10 @@ class PreviewExportPage(QWidget):
         splitter = QSplitter(Qt.Horizontal)
         root.addWidget(splitter)
 
-        # ==================== LEFT COLUMN (300px): DATA ASSETS & COLLAPSIBLE LOG ====================
+        # ==================== LEFT COLUMN: DATA ASSETS & COLLAPSIBLE LOG ====================
         left_col = QWidget()
         left_col.setObjectName("transparentHost")
-        left_col.setMinimumWidth(260)
+        left_col.setMinimumWidth(320)
         left_layout = QVBoxLayout(left_col)
         left_layout.setContentsMargins(0, 0, 6, 0)
         left_layout.setSpacing(10)
@@ -672,7 +678,7 @@ class PreviewExportPage(QWidget):
 
         # Prominent batch export progress banner
         self.batch_banner = QFrame()
-        self.batch_banner.setObjectName("subPanel")
+        self.batch_banner.setObjectName("batchBanner")
         bb_layout = QVBoxLayout(self.batch_banner)
         bb_layout.setContentsMargins(12, 8, 12, 8)
         bb_layout.setSpacing(6)
@@ -735,7 +741,7 @@ class PreviewExportPage(QWidget):
         right_scroll.setWidget(right_inner)
         splitter.addWidget(right_scroll)
 
-        splitter.setSizes([305, 760, 305])
+        splitter.setSizes([355, 690, 315])
         self.refresh_theme()
         self.log("就绪：默认 SDT 原生二进制内存直通（免转 ASC），兼容历史 ASC 文件导入。")
 
@@ -763,9 +769,11 @@ class PreviewExportPage(QWidget):
 
         btn_row = QHBoxLayout()
         btn_row.setSpacing(6)
-        self.import_files_btn = PrimaryPushButton("导入 SDT / ASC")
+        self.import_files_btn = PrimaryPushButton("导入文件")
+        self.import_files_btn.setIcon(FluentIcon.DOCUMENT)
         self.import_files_btn.setMinimumWidth(0)
         self.import_dir_btn = PushButton("导入目录")
+        self.import_dir_btn.setIcon(FluentIcon.FOLDER_ADD)
         self.import_dir_btn.setMinimumWidth(0)
         btn_row.addWidget(self.import_files_btn, 1)
         btn_row.addWidget(self.import_dir_btn, 1)
@@ -814,12 +822,13 @@ class PreviewExportPage(QWidget):
 
         self.queue_table = TableWidget()
         self.queue_table.setColumnCount(4)
-        self.queue_table.setHorizontalHeaderLabels(["选中", "文件", "来源", "状态"])
+        self.queue_table.setHorizontalHeaderLabels(["", "文件", "来源", "状态"])
         self.queue_table.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.queue_table.setSelectionMode(QAbstractItemView.ExtendedSelection)
         self.queue_table.setEditTriggers(QAbstractItemView.NoEditTriggers)
         hdr = self.queue_table.horizontalHeader()
-        hdr.setSectionResizeMode(0, QHeaderView.ResizeToContents)
+        hdr.setSectionResizeMode(0, QHeaderView.Fixed)
+        self.queue_table.setColumnWidth(0, 34)
         hdr.setSectionResizeMode(1, QHeaderView.Stretch)
         hdr.setSectionResizeMode(2, QHeaderView.ResizeToContents)
         hdr.setSectionResizeMode(3, QHeaderView.ResizeToContents)
@@ -827,7 +836,9 @@ class PreviewExportPage(QWidget):
 
         act_row = QHBoxLayout()
         self.remove_sel_btn = PushButton("移除选中")
+        self.remove_sel_btn.setIcon(FluentIcon.DELETE)
         self.clear_queue_btn = PushButton("清空队列")
+        self.clear_queue_btn.setIcon(FluentIcon.BROOM)
         act_row.addWidget(self.remove_sel_btn, 1)
         act_row.addWidget(self.clear_queue_btn, 1)
         layout.addLayout(act_row)
@@ -878,8 +889,10 @@ class PreviewExportPage(QWidget):
         self.cmap_combo.addItems(["翡翠荧光", "Viridis", "Inferno"])
         self.cmap_combo.setFixedWidth(96)
         self.peak_time_btn = PushButton("峰值时刻")
+        self.peak_time_btn.setIcon(FluentIcon.HISTORY)
         self.peak_time_btn.setFixedHeight(28)
         self.peak_pos_btn = PushButton("峰值位置")
+        self.peak_pos_btn.setIcon(FluentIcon.PIN)
         self.peak_pos_btn.setFixedHeight(28)
 
         card._header_row.insertWidget(1, self.active_sample_pill)  # type: ignore[attr-defined]
@@ -1131,19 +1144,31 @@ class PreviewExportPage(QWidget):
         form.addRow("光标强度", self.cursor_z_edit)
         layout.addLayout(form)
 
-        # Compact 2D intensity range export
+        # Compact 2D intensity range export with start - end & optional step_ns
         exp2d_row = QHBoxLayout()
         exp2d_row.setSpacing(4)
         self.int_start_edit = LineEdit()
+        self.int_start_edit.setMinimumWidth(0)
         self.int_start_edit.setPlaceholderText("起始 ns")
         self.int_end_edit = LineEdit()
+        self.int_end_edit.setMinimumWidth(0)
         self.int_end_edit.setPlaceholderText("结束 ns")
-        self.export_2d_btn = PushButton("导出二维图")
         exp2d_row.addWidget(self.int_start_edit, 1)
+        exp2d_row.addWidget(BodyLabel("-"))
         exp2d_row.addWidget(self.int_end_edit, 1)
-        exp2d_row.addWidget(self.export_2d_btn)
+
+        exp2d_row2 = QHBoxLayout()
+        exp2d_row2.setSpacing(4)
+        self.int_step_edit = LineEdit()
+        self.int_step_edit.setMinimumWidth(0)
+        self.int_step_edit.setPlaceholderText("步长 ns (默认分辨率)")
+        self.export_2d_btn = PushButton("导出二维图")
+        self.export_2d_btn.setIcon(FluentIcon.SAVE)
+        exp2d_row2.addWidget(self.int_step_edit, 1)
+        exp2d_row2.addWidget(self.export_2d_btn)
         layout.addWidget(CaptionLabel("二维强度窗口导出"))
         layout.addLayout(exp2d_row)
+        layout.addLayout(exp2d_row2)
 
         self.bin_pix_spin.valueChanged.connect(lambda _: self._refresh_current_frame())
         self.preview_time_edit.returnPressed.connect(self._apply_manual_preview_time)
@@ -1202,9 +1227,11 @@ class PreviewExportPage(QWidget):
         run_row = QHBoxLayout()
         run_row.setSpacing(6)
         self.start_batch_btn = PrimaryPushButton("开始批量导出")
+        self.start_batch_btn.setIcon(FluentIcon.PLAY)
         self.start_batch_btn.setMinimumWidth(0)
         self.start_batch_btn.setMinimumHeight(38)
         self.stop_batch_btn = PushButton("停止")
+        self.stop_batch_btn.setIcon(FluentIcon.PAUSE)
         self.stop_batch_btn.setMinimumWidth(0)
         self.stop_batch_btn.setMinimumHeight(38)
         self.stop_batch_btn.setEnabled(False)
@@ -1222,16 +1249,14 @@ class PreviewExportPage(QWidget):
         pal = current_palette(qconfig.theme)
         for card, border in self._cards:
             card.setStyleSheet(card_qss(pal, highlight_border=border))
-        seg_css = segment_button_qss(pal)
-        for btn in self._seg_buttons:
-            btn.setStyleSheet(seg_css)
+        apply_toggle_accent(self._seg_buttons, pal)
         p_css = primary_accent_qss()
         for pb in (self.import_files_btn, self.preview_apply_btn, self.start_batch_btn, self.toast_goto_btn):
             pb.setStyleSheet(p_css)
         self.active_sample_pill.setStyleSheet(pill_badge_qss(pal, kind="accent"))
         self.track_status_pill.setStyleSheet(pill_badge_qss(pal, kind="info"))
         self.batch_banner.setStyleSheet(
-            f"QFrame {{ background-color: {pal.card_bg}; border: 1.5px solid {ACCENT_HEX}; border-radius: 8px; }}"
+            f"QFrame#batchBanner {{ background-color: {pal.card_bg}; border: 1.5px solid {ACCENT_HEX}; border-radius: 8px; }}"
         )
         self.image_canvas.refresh_theme()
         self.profile_canvas.refresh_theme()
@@ -1274,7 +1299,7 @@ class PreviewExportPage(QWidget):
         file_item = QTableWidgetItem(path.name)
         file_item.setData(Qt.UserRole, str(path))
         file_item.setToolTip(str(path))
-        src_text = "SDT 内存直通" if path.suffix.lower() == ".sdt" else "旧版 ASC"
+        src_text = "SDT" if path.suffix.lower() == ".sdt" else "ASC"
         self.queue_table.setItem(row, 0, chk)
         self.queue_table.setItem(row, 1, file_item)
         self.queue_table.setItem(row, 2, QTableWidgetItem(src_text))
@@ -1508,14 +1533,15 @@ class PreviewExportPage(QWidget):
     def _apply_loaded_peak(self, path: Path, peak_t: float, frame: PreviewFrame, cfg: BatchConfig) -> None:
         self._scrub_timer.stop()
         self._active_peak_time_ns = peak_t
-        self.time_slider.blockSignals(True)
-        min_tick = -int(self.pre_peak_spin.value())
-        max_tick = max(20, int(round(self.length_ns_spin.value() / cfg.step_ns)))
-        self.time_slider.setRange(min_tick, max_tick)
-        self.time_slider.setValue(0)
-        self.time_slider.blockSignals(False)
+        self._syncing_slider = True
+        try:
+            min_tick = -int(self.pre_peak_spin.value())
+            max_tick = max(20, int(round(self.length_ns_spin.value() / cfg.step_ns)))
+            self.time_slider.setRange(min_tick, max_tick)
+            self.time_slider.setValue(0)
+        finally:
+            self._syncing_slider = False
         self.time_slider.update()
-        self.time_slider.repaint()
         self.preview_time_edit.setText(f"{peak_t:.2f}")
         fkey = (path, round(peak_t, 4), cfg.bin_pix2, round(cfg.step_ns, 6))
         self._frame_cache[fkey] = frame
@@ -1571,7 +1597,7 @@ class PreviewExportPage(QWidget):
         self._update_cursor_readouts_and_draw()
 
     def _on_slider_changed(self, step_offset: int) -> None:
-        if self._active_path is None or self._active_peak_time_ns is None:
+        if self._syncing_slider or self._active_path is None or self._active_peak_time_ns is None:
             return
         t_ns = self._active_peak_time_ns + step_offset * float(self.step_ns_spin.value())
         dt_rel = t_ns - self._active_peak_time_ns
@@ -1592,9 +1618,11 @@ class PreviewExportPage(QWidget):
                 step = max(1e-6, float(self.step_ns_spin.value()))
                 offset = int(round((t_val - self._active_peak_time_ns) / step))
                 clamped = min(max(offset, self.time_slider.minimum()), self.time_slider.maximum())
-                self.time_slider.blockSignals(True)
-                self.time_slider.setValue(clamped)
-                self.time_slider.blockSignals(False)
+                self._syncing_slider = True
+                try:
+                    self.time_slider.setValue(clamped)
+                finally:
+                    self._syncing_slider = False
                 self.time_slider.update()
             except ValueError:
                 pass
@@ -1658,6 +1686,7 @@ class PreviewExportPage(QWidget):
             b.setChecked(k == direction)
         for k, b in self.edir_buttons.items():
             b.setChecked(k == direction)
+        apply_toggle_accent(self._seg_buttons)
         if direction == "line":
             self.oblique_card.show()
         self.track_status_pill.setVisible(direction == "line" and self.line_settings.track_time_peak)
@@ -1673,6 +1702,7 @@ class PreviewExportPage(QWidget):
         self.btn_lmode_inf.setChecked(mode == "infinite")
         self.seg_panel.setVisible(mode == "segment")
         self.inf_panel.setVisible(mode == "infinite")
+        apply_toggle_accent(self._seg_buttons)
         self._sync_line_from_inputs()
 
     def _apply_slope_preset(self, slope_str: str) -> None:
@@ -1838,8 +1868,11 @@ class PreviewExportPage(QWidget):
         try:
             start_ns = float(s_txt)
             end_ns = float(self.int_end_edit.text().strip()) if self.int_end_edit.text().strip() else None
+            step_ns = float(self.int_step_edit.text().strip()) if self.int_step_edit.text().strip() else None
+            if step_ns is not None and step_ns <= 0:
+                raise ValueError("步长必须大于 0")
         except ValueError:
-            QMessageBox.warning(self, "格式无效", "时刻必须为有效数值。")
+            QMessageBox.warning(self, "格式无效", "时刻与步长必须为有效数值。")
             return
         out, _ = QFileDialog.getSaveFileName(
             self, "导出二维强度 CSV", str(self.csv_directory / f"{self._active_path.stem}_2d_intensity.csv"), "CSV 文件 (*.csv)"
@@ -1848,7 +1881,7 @@ class PreviewExportPage(QWidget):
             return
         try:
             exported = BatchService(self._config()).export_intensity_range(
-                self._active_path, Path(out), start_ns=start_ns, end_ns=end_ns
+                self._active_path, Path(out), start_ns=start_ns, end_ns=end_ns, step_ns=step_ns
             )
             self.log(f"已导出 {len(exported)} 份二维强度矩阵 CSV。")
         except Exception as exc:
@@ -1871,6 +1904,7 @@ class PreviewExportPage(QWidget):
         if self._worker_thread is not None:
             return
         self._stop_prefetch()
+        self.results.clear()
         cfg = self._config()
         self.toast_bar.hide()
         self._batch_total = len(targets)

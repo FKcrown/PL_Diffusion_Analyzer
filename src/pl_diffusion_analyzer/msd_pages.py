@@ -43,13 +43,16 @@ from qfluentwidgets import (
     CheckBox,
     ComboBox,
     DoubleSpinBox,
+    FluentIcon,
     LineEdit,
+    MessageBoxBase,
     PrimaryPushButton,
     ProgressBar,
     PushButton,
     SimpleCardWidget,
     SpinBox,
     StrongBodyLabel,
+    SubtitleLabel,
     TableWidget,
     TogglePushButton,
     qconfig,
@@ -69,7 +72,7 @@ from .msd import (
     sample_display_name,
     style_for_series,
 )
-from .theme import card_qss, current_palette, primary_accent_qss, segment_button_qss
+from .theme import apply_toggle_accent, card_qss, current_palette, primary_accent_qss, segment_button_qss
 
 
 def _symbol_glyph(marker: str, hollow: bool) -> str:
@@ -395,11 +398,12 @@ class ExportResultsPage(QWidget):
 
     def _redraw(self) -> None:
         pal = current_palette(qconfig.theme)
-        self.canvas.setStyleSheet(f"background-color: {pal.canvas_bg};")
+        self.canvas.setAttribute(Qt.WA_TranslucentBackground, True)
+        self.canvas.setStyleSheet("background: transparent;")
         self.figure.clear()
-        self.figure.patch.set_facecolor(pal.canvas_bg)
+        self.figure.patch.set_facecolor("none")
         ax = self.figure.add_subplot(111)
-        ax.set_facecolor(pal.canvas_bg)
+        ax.set_facecolor("none")
 
         if self._active_path is None or not self._active_path.exists():
             ax.set_title("请选择或导入剖面 CSV 以核查多时刻演化", fontfamily=self._chart_font, color=pal.caption, fontsize=10.5)
@@ -521,8 +525,8 @@ class MsdFitWorker(QObject):
             self.finished.emit()
 
 
-class _CurveStyleDialog(QDialog):
-    """Per-curve color, symbol, hollow, and visibility editor."""
+class _CurveStyleDialog(MessageBoxBase):
+    """WinUI 3 MessageBoxBase per-curve color, symbol, hollow, and visibility editor."""
 
     def __init__(
         self,
@@ -534,8 +538,6 @@ class _CurveStyleDialog(QDialog):
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
-        self.setWindowTitle("曲线颜色与样式管理")
-        self.setMinimumWidth(460)
         self._paths = paths
         self._visible = set(visible_paths)
         self._overrides = dict(overrides)
@@ -544,19 +546,25 @@ class _CurveStyleDialog(QDialog):
         self._markers = [("s", "■ 方形"), ("o", "● 圆形"), ("^", "▲ 上三角"), ("v", "▼ 下三角"), ("D", "◆ 菱形"), ("*", "★ 星形"), ("+", "+ 十字")]
         self._rows: list[tuple[Path, CheckBox, PushButton, ComboBox, CheckBox, list[str]]] = []
 
-        lay = QVBoxLayout(self)
-        lay.setContentsMargins(16, 14, 16, 14)
-        lay.setSpacing(10)
-        lay.addWidget(StrongBodyLabel("选择任意样品独立调整颜色、符号与显隐", self))
+        head_row = QHBoxLayout()
+        head_row.addWidget(SubtitleLabel("曲线颜色与样式管理", self))
+        head_row.addStretch(1)
+        reset_btn = PushButton("恢复默认配色", self)
+        reset_btn.setIcon(FluentIcon.SYNC)
+        reset_btn.clicked.connect(self._reset_all)
+        head_row.addWidget(reset_btn)
+        self.viewLayout.addLayout(head_row)
+        self.viewLayout.addWidget(CaptionLabel("为任意样品独立设置颜色、几何符号、空心样式及显隐状态", self))
 
         scroll = QScrollArea(self)
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.NoFrame)
-        scroll.setMaximumHeight(320)
+        scroll.setMinimumWidth(480)
+        scroll.setMaximumHeight(340)
         host = QWidget()
         host.setObjectName("transparentHost")
         vlay = QVBoxLayout(host)
-        vlay.setContentsMargins(0, 0, 0, 0)
+        vlay.setContentsMargins(0, 0, 4, 0)
         vlay.setSpacing(6)
 
         for idx, p in enumerate(paths):
@@ -564,7 +572,7 @@ class _CurveStyleDialog(QDialog):
             row_w = QFrame(host)
             row_w.setObjectName("subPanel")
             rlay = QHBoxLayout(row_w)
-            rlay.setContentsMargins(8, 5, 8, 5)
+            rlay.setContentsMargins(10, 6, 10, 6)
             rlay.setSpacing(8)
 
             vis_chk = CheckBox(row_w)
@@ -577,20 +585,20 @@ class _CurveStyleDialog(QDialog):
             color_holder = [color]
             cbtn = PushButton(color, row_w)
             cbtn.setFixedWidth(86)
-            cbtn.setStyleSheet(f"PushButton {{ background-color: {color}; color: #ffffff; border-radius: 5px; font-weight: 600; }}")
+            cbtn.setStyleSheet(f"PushButton {{ background-color: {color}; color: #ffffff; border: none; border-radius: 5px; font-weight: 600; }}")
 
             def _pick(_=False, holder=color_holder, btn=cbtn, name=sample_display_name(p)):
                 c = QColorDialog.getColor(parent=self, title=f"选择 {name} 颜色")
                 if c.isValid():
                     holder[0] = c.name()
                     btn.setText(c.name())
-                    btn.setStyleSheet(f"PushButton {{ background-color: {c.name()}; color: #ffffff; border-radius: 5px; font-weight: 600; }}")
+                    btn.setStyleSheet(f"PushButton {{ background-color: {c.name()}; color: #ffffff; border: none; border-radius: 5px; font-weight: 600; }}")
 
             cbtn.clicked.connect(_pick)
             rlay.addWidget(cbtn)
 
             sym_cb = ComboBox(row_w)
-            sym_cb.setFixedWidth(96)
+            sym_cb.setFixedWidth(100)
             cur_m_idx = 0
             for mi, (mk, mlabel) in enumerate(self._markers):
                 sym_cb.addItem(mlabel)
@@ -608,21 +616,11 @@ class _CurveStyleDialog(QDialog):
 
         vlay.addStretch(1)
         scroll.setWidget(host)
-        lay.addWidget(scroll, 1)
+        self.viewLayout.addWidget(scroll)
 
-        btns = QHBoxLayout()
-        reset_btn = PushButton("恢复默认配色", self)
-        reset_btn.clicked.connect(self._reset_all)
-        btns.addWidget(reset_btn)
-        btns.addStretch(1)
-        cancel_btn = PushButton("取消", self)
-        cancel_btn.clicked.connect(self.reject)
-        ok_btn = PrimaryPushButton("应用样式", self)
-        ok_btn.setStyleSheet(primary_accent_qss())
-        ok_btn.clicked.connect(self.accept)
-        btns.addWidget(cancel_btn)
-        btns.addWidget(ok_btn)
-        lay.addLayout(btns)
+        self.yesButton.setText("应用样式")
+        self.cancelButton.setText("取消")
+        self.widget.setMinimumWidth(520)
 
     def _reset_all(self) -> None:
         self._overrides.clear()
@@ -630,7 +628,7 @@ class _CurveStyleDialog(QDialog):
             color, marker, hollow = style_for_series(idx, self._palette_key, self._symbol_key, None)
             holder[0] = color
             cbtn.setText(color)
-            cbtn.setStyleSheet(f"PushButton {{ background-color: {color}; color: #ffffff; border-radius: 5px; font-weight: 600; }}")
+            cbtn.setStyleSheet(f"PushButton {{ background-color: {color}; color: #ffffff; border: none; border-radius: 5px; font-weight: 600; }}")
             for mi, (mk, _) in enumerate(self._markers):
                 if mk == marker:
                     sym_cb.setCurrentIndex(mi)
@@ -673,10 +671,12 @@ class _IntervalCard(QFrame):
         self.enable_chk.stateChanged.connect(lambda *_: self.changed.emit())
         head.addWidget(self.enable_chk)
 
-        self.color_bar = QFrame(self)
-        self.color_bar.setFixedSize(4, 18)
-        self.color_bar.setStyleSheet(f"background-color: {color_hex}; border-radius: 2px;")
-        head.addWidget(self.color_bar)
+        self.color_btn = PushButton("", self)
+        self.color_btn.setFixedSize(16, 20)
+        self.color_btn.setToolTip("点击修改此区间颜色")
+        self._apply_color_btn()
+        self.color_btn.clicked.connect(self._pick_color)
+        head.addWidget(self.color_btn)
 
         self.name_edit = LineEdit(self)
         self.name_edit.setMinimumWidth(0)
@@ -719,33 +719,40 @@ class _IntervalCard(QFrame):
         grid.setColumnStretch(1, 1)
         root.addLayout(grid)
 
+    def _apply_color_btn(self) -> None:
+        self.color_btn.setStyleSheet(
+            f"PushButton {{ background-color: {self._color_hex}; border: none; border-radius: 4px; padding: 0px; }}"
+        )
+
+    def _pick_color(self) -> None:
+        c = QColorDialog.getColor(parent=self, title="选择区间颜色")
+        if c.isValid():
+            self._color_hex = c.name()
+            self._apply_color_btn()
+            self.changed.emit()
+
     def to_interval(self) -> LinearFitInterval:
         return LinearFitInterval(
             name=self.name_edit.text().strip() or f"区间 R{self._index + 1}",
             start_ns=float(self.start_spin.value()),
             end_ns=float(self.end_spin.value()),
             enabled=self.enable_chk.isChecked(),
+            color=self._color_hex,
         )
 
 
-class _ExportPlotDialog(QDialog):
-    """Publication-grade MSD figure export dialog (300 / 600 DPI)."""
+class _ExportPlotDialog(MessageBoxBase):
+    """WinUI 3 publication-grade MSD figure & Origin scatter CSV export dialog."""
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
-        self.setWindowTitle("导出 MSD 科研图件")
-        self.setMinimumWidth(380)
-        lay = QVBoxLayout(self)
-        lay.setContentsMargins(16, 16, 16, 16)
-        lay.setSpacing(10)
-
-        lay.addWidget(StrongBodyLabel("出版级图片导出设置", self))
+        self.viewLayout.addWidget(SubtitleLabel("导出 MSD 科研图件与 Origin 数据", self))
         form = QFormLayout()
         form.setSpacing(8)
 
         self.mode_combo = ComboBox(self)
         self.mode_combo.addItems(["仅导出多样品叠加图", "逐样品分别导出单图", "同时导出叠加图与各单图"])
-        form.addRow("导出范围", self.mode_combo)
+        form.addRow("图片范围", self.mode_combo)
 
         self.dpi_combo = ComboBox(self)
         self.dpi_combo.addItems(["300 DPI（期刊常规）", "600 DPI（高精出版）"])
@@ -758,23 +765,20 @@ class _ExportPlotDialog(QDialog):
         self.annot_chk = CheckBox("附带 Origin 风格斜率 / R² 标注框", self)
         self.annot_chk.setChecked(True)
         form.addRow("拟合标注", self.annot_chk)
-        lay.addLayout(form)
 
-        btns = QHBoxLayout()
-        btns.addStretch(1)
-        cancel_btn = PushButton("取消", self)
-        cancel_btn.clicked.connect(self.reject)
-        ok_btn = PrimaryPushButton("选择目录并导出", self)
-        ok_btn.setStyleSheet(primary_accent_qss())
-        ok_btn.clicked.connect(self.accept)
-        btns.addWidget(cancel_btn)
-        btns.addWidget(ok_btn)
-        lay.addLayout(btns)
+        self.scatter_csv_chk = CheckBox("同时导出当前散点图原始数据 CSV（供 Origin 直接绘图）", self)
+        self.scatter_csv_chk.setChecked(True)
+        form.addRow("原始数据", self.scatter_csv_chk)
+        self.viewLayout.addLayout(form)
 
-    def options(self) -> tuple[int, int, bool, bool]:
+        self.yesButton.setText("选择目录并导出")
+        self.cancelButton.setText("取消")
+        self.widget.setMinimumWidth(440)
+
+    def options(self) -> tuple[int, int, bool, bool, bool]:
         mode_idx = self.mode_combo.currentIndex()
         dpi = 600 if self.dpi_combo.currentIndex() == 1 else 300
-        return mode_idx, dpi, self.white_bg_chk.isChecked(), self.annot_chk.isChecked()
+        return mode_idx, dpi, self.white_bg_chk.isChecked(), self.annot_chk.isChecked(), self.scatter_csv_chk.isChecked()
 
 
 class MsdAnalysisPage(QWidget):
@@ -880,11 +884,13 @@ class MsdAnalysisPage(QWidget):
 
         fit_ctrl_row = QHBoxLayout()
         fit_ctrl_row.setSpacing(5)
-        self.run_fit_btn = PrimaryPushButton("执行 Origin 拟合", model_card)
+        self.run_fit_btn = PrimaryPushButton("执行拟合")
+        self.run_fit_btn.setIcon(FluentIcon.PLAY)
         self.run_fit_btn.setMinimumWidth(0)
         self.run_fit_btn.setStyleSheet(primary_accent_qss())
         self.run_fit_btn.clicked.connect(self.run_origin_fit)
         self.pause_fit_btn = PushButton("暂停", model_card)
+        self.pause_fit_btn.setIcon(FluentIcon.PAUSE)
         self.pause_fit_btn.setMinimumWidth(0)
         self.pause_fit_btn.setEnabled(False)
         self.pause_fit_btn.clicked.connect(self._toggle_pause_fit)
@@ -928,9 +934,8 @@ class MsdAnalysisPage(QWidget):
         sample_btns.addWidget(clear_btn)
         m_lay.addLayout(sample_btns)
 
-        self.fit_status_lbl = CaptionLabel("尚未导入剖面 CSV，请从第 2 步送入或直接导入", model_card)
-        self.fit_status_lbl.setWordWrap(True)
-        m_lay.addWidget(self.fit_status_lbl)
+        self.fit_status_lbl = CaptionLabel("", model_card)
+        self.fit_status_lbl.hide()
 
         self.fit_queue_table = TableWidget(model_card)
         self.fit_queue_table.setColumnCount(3)
@@ -1097,14 +1102,21 @@ class MsdAnalysisPage(QWidget):
         ch_head.setSpacing(6)
         ch_head.addWidget(StrongBodyLabel("MSD 扩散曲线与原始空间分段线性回归", chart_card))
         ch_head.addStretch(1)
-        self.color_btn = PushButton("曲线颜色 / 样式", chart_card)
+        self.color_btn = PushButton("曲线样式", chart_card)
+        self.color_btn.setIcon(FluentIcon.PALETTE)
         self.color_btn.clicked.connect(self._open_curve_style_dialog)
+        self.export_scatter_btn = PushButton("导出散点 CSV", chart_card)
+        self.export_scatter_btn.setIcon(FluentIcon.SAVE)
+        self.export_scatter_btn.clicked.connect(self._export_scatter_csv)
         self.export_overlay_btn = PushButton("导出叠加图", chart_card)
+        self.export_overlay_btn.setIcon(FluentIcon.PHOTO)
         self.export_overlay_btn.clicked.connect(self._quick_export_overlay)
-        self.export_batch_btn = PrimaryPushButton("分别 / 批量导出图片", chart_card)
+        self.export_batch_btn = PrimaryPushButton("批量导出", chart_card)
+        self.export_batch_btn.setIcon(FluentIcon.DOWNLOAD)
         self.export_batch_btn.setStyleSheet(primary_accent_qss())
         self.export_batch_btn.clicked.connect(self._open_export_dialog)
         ch_head.addWidget(self.color_btn)
+        ch_head.addWidget(self.export_scatter_btn)
         ch_head.addWidget(self.export_overlay_btn)
         ch_head.addWidget(self.export_batch_btn)
         ch_lay.addLayout(ch_head)
@@ -1159,8 +1171,10 @@ class MsdAnalysisPage(QWidget):
         r_head.addWidget(StrongBodyLabel("原始空间分段线性回归结果 (MSD = k·t + b)", res_card))
         r_head.addStretch(1)
         copy_btn = PushButton("复制结果表", res_card)
+        copy_btn.setIcon(FluentIcon.COPY)
         copy_btn.clicked.connect(self._copy_fit_table)
         export_csv_btn = PushButton("导出拟合表 CSV", res_card)
+        export_csv_btn.setIcon(FluentIcon.SAVE)
         export_csv_btn.clicked.connect(self._export_fit_csv)
         r_head.addWidget(copy_btn)
         r_head.addWidget(export_csv_btn)
@@ -1283,9 +1297,7 @@ class MsdAnalysisPage(QWidget):
         cqss = card_qss(pal)
         for card in self._cards:
             card.setStyleSheet(cqss)
-        sqss = segment_button_qss(pal)
-        for btn in self._seg_btns:
-            btn.setStyleSheet(sqss)
+        apply_toggle_accent(self._seg_btns, pal)
         self.log_warn_banner.setStyleSheet(
             f"QFrame {{ background-color: {pal.warn_bg}; border: 1px solid {pal.warn_border}; border-radius: 6px; }}"
         )
@@ -1301,6 +1313,7 @@ class MsdAnalysisPage(QWidget):
             self.formula_lbl.setText("y = y₀ + A · exp(−(x − x_c)² / (2w²))  [幅值参数化]")
         else:
             self.formula_lbl.setText("y = y₀ + (A / (w√(π/2))) · exp(−2(x − x_c)² / w²)  [面积参数化]")
+        apply_toggle_accent(self._seg_btns)
         self._refresh_all_views()
 
     def run_origin_fit(self) -> None:
@@ -1600,9 +1613,9 @@ class MsdAnalysisPage(QWidget):
             self._palette_key(),
             self._symbol_key(),
             self._style_overrides,
-            parent=self,
+            parent=self.window(),
         )
-        if dlg.exec() == QDialog.Accepted:
+        if dlg.exec():
             vis, ov = dlg.result_styles()
             self._visible_paths = vis
             self._style_overrides = ov
@@ -1613,16 +1626,19 @@ class MsdAnalysisPage(QWidget):
     def _on_scale_changed(self) -> None:
         self._x_scale = "log" if self.btn_x_log.isChecked() else "linear"
         self._y_scale = "log" if self.btn_y_log.isChecked() else "linear"
+        apply_toggle_accent(self._seg_btns)
         self._redraw_chart()
         self._rebuild_fit_table()
 
     def _on_fit_space_changed(self, idx: int) -> None:
         self._fit_in_axis_space = idx == 1
+        apply_toggle_accent(self._seg_btns)
         self._redraw_chart()
         self._rebuild_fit_table()
 
     def _on_create_mode_toggled(self, checked: bool) -> None:
         self._create_interval_mode = bool(checked)
+        apply_toggle_accent(self._seg_btns)
         self.canvas.setCursor(Qt.CrossCursor if checked else Qt.ArrowCursor)
 
     def _preset_auto_range(self) -> None:
@@ -1664,7 +1680,7 @@ class MsdAnalysisPage(QWidget):
         self._interval_cards.clear()
 
         for idx, intv in enumerate(self._intervals):
-            color_hex = INTERVAL_STYLES[idx % len(INTERVAL_STYLES)][0]
+            color_hex = intv.color.strip() if intv.color and intv.color.strip() else INTERVAL_STYLES[idx % len(INTERVAL_STYLES)][0]
             card = _IntervalCard(intv, color_hex, idx, self.interval_container)
             card.changed.connect(self._sync_intervals_from_cards)
             card.delete_requested.connect(self._remove_interval_card)
@@ -1899,11 +1915,12 @@ class MsdAnalysisPage(QWidget):
 
     def _redraw_chart(self) -> None:
         pal = current_palette(qconfig.theme)
-        self.canvas.setStyleSheet(f"background-color: {pal.canvas_bg};")
+        self.canvas.setAttribute(Qt.WA_TranslucentBackground, True)
+        self.canvas.setStyleSheet("background: transparent;")
         self.figure.clear()
-        self.figure.patch.set_facecolor(pal.canvas_bg)
+        self.figure.patch.set_facecolor("none")
         ax = self.figure.add_subplot(111)
-        ax.set_facecolor(pal.canvas_bg)
+        ax.set_facecolor("none")
 
         entries = self._visible_series_entries()
         if not entries:
@@ -2117,16 +2134,50 @@ class MsdAnalysisPage(QWidget):
         )
         self.fit_status_lbl.setText(f"已导出叠加图：{Path(out_path).name}")
 
+    def _write_scatter_csv(self, out_file: Path, entries: list[tuple[MsdSeries, int, tuple[str, str, bool] | None]]) -> None:
+        """Export current visible MSD scatter data as Origin-ready multi-column CSV."""
+        max_len = max((len(e[0].time_ns) for e in entries), default=0)
+        headers: list[str] = []
+        for s, _, _ in entries:
+            sname = sample_display_name(s.path)
+            headers.extend([f"{sname}_Time_ns", f"{sname}_MSD_um2"])
+        with out_file.open("w", encoding="utf-8-sig", newline="") as f:
+            writer = csv.writer(f)
+            writer.writerow(headers)
+            for i in range(max_len):
+                row: list[str] = []
+                for s, _, _ in entries:
+                    if i < len(s.time_ns):
+                        tv = s.time_ns[i]
+                        yv = s.msd_um2[i]
+                        row.append(f"{tv:.6g}" if np.isfinite(tv) else "")
+                        row.append(f"{yv:.6g}" if np.isfinite(yv) else "")
+                    else:
+                        row.extend(["", ""])
+                writer.writerow(row)
+
+    def _export_scatter_csv(self) -> None:
+        entries = self._visible_series_entries()
+        if not entries:
+            QMessageBox.information(self, "无可导出数据", "请先执行 Origin 拟合并至少保持一个样品可见。")
+            return
+        out_path, _ = QFileDialog.getSaveFileName(
+            self, "导出 Origin 散点图原始数据 CSV", f"MSD_Scatter_{self._model_name}.csv", "CSV 文件 (*.csv)"
+        )
+        if not out_path:
+            return
+        self._write_scatter_csv(Path(out_path), entries)
+
     def _open_export_dialog(self) -> None:
         entries = self._visible_series_entries()
         if not entries:
             QMessageBox.information(self, "无可导出曲线", "请先执行 Origin 拟合并至少保持一个样品可见。")
             return
-        dlg = _ExportPlotDialog(self)
-        if dlg.exec() != QDialog.Accepted:
+        dlg = _ExportPlotDialog(self.window())
+        if not dlg.exec():
             return
-        mode_idx, dpi, white_bg, annotate = dlg.options()
-        out_dir_str = QFileDialog.getExistingDirectory(self, "选择图片导出目录")
+        mode_idx, dpi, white_bg, annotate, export_scatter = dlg.options()
+        out_dir_str = QFileDialog.getExistingDirectory(self, "选择导出目录")
         if not out_dir_str:
             return
         out_dir = Path(out_dir_str)
@@ -2153,4 +2204,6 @@ class MsdAnalysisPage(QWidget):
                     title=f"{sname} · MSD ({self._model_name})",
                 )
                 exported += 1
-        self.fit_status_lbl.setText(f"已导出 {exported} 张 {dpi} DPI 科研图件至 {out_dir.name}")
+        if export_scatter:
+            self._write_scatter_csv(out_dir / f"MSD_Scatter_{self._model_name}.csv", entries)
+            exported += 1

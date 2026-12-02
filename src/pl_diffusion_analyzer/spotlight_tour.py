@@ -99,14 +99,14 @@ class SpotlightTourOverlay(QWidget):
         pal = current_palette(qconfig.theme)
         self._popover.setStyleSheet(
             "QFrame#tourPopover {"
-            f"background-color: {pal.card_bg};"
+            f"background-color: {pal.solid_card_bg};"
             f"border: 2px solid {ACCENT_HEX};"
             "border-radius: 10px;"
             "}"
         )
         self._badge.setStyleSheet(pill_badge_qss(pal, kind="accent"))
-        self._title.setStyleSheet(f"color: {pal.text}; font-size: 14px; font-weight: 700;")
-        self._desc.setStyleSheet(f"color: {pal.text_secondary}; font-size: 12.5px;")
+        self._title.setStyleSheet(f"color: {pal.text}; font-size: 14px; font-weight: 700; background: transparent;")
+        self._desc.setStyleSheet(f"color: {pal.text_secondary}; font-size: 12.5px; background: transparent;")
         self._next_btn.setStyleSheet(primary_accent_qss())
 
     def start(self, index: int = 0) -> None:
@@ -168,16 +168,19 @@ class SpotlightTourOverlay(QWidget):
         self._prev_btn.setEnabled(self._index > 0)
         self._next_btn.setText("完成引导" if self._index == len(self._steps) - 1 else "下一步")
         self._popover.adjustSize()
-        QTimer.singleShot(35, self._position_current_step)
+        QTimer.singleShot(80, self._position_current_step)
 
     def _position_current_step(self) -> None:
         if not self.isVisible() or not self._steps:
             return
+        self._sync_geometry()
         step = self._steps[self._index]
         target = step.target_getter()
+        bounds = self.rect().adjusted(8, 8, -8, -8)
         if target is not None and target.isVisible():
             top_left = target.mapTo(self.parentWidget(), QPoint(0, 0))
-            self._hole_rect = QRect(top_left, target.size()).adjusted(-6, -6, 6, 6)
+            raw_rect = QRect(top_left, target.size()).adjusted(-4, -4, 4, 4)
+            self._hole_rect = raw_rect.intersected(bounds)
         else:
             self._hole_rect = QRect(self.width() // 2 - 140, 80, 280, 80)
 
@@ -185,16 +188,21 @@ class SpotlightTourOverlay(QWidget):
         pop_h = self._popover.sizeHint().height()
         self._popover.resize(pop_w, pop_h)
 
-        x = self._hole_rect.right() + 16
-        y = self._hole_rect.top()
-        if x + pop_w > self.width() - 14:
-            x = self._hole_rect.left() - pop_w - 16
-        if x < 14:
-            x = max(14, min(self.width() - pop_w - 14, self._hole_rect.left()))
-            y = self._hole_rect.bottom() + 16
-            if y + pop_h > self.height() - 14:
-                y = max(14, self._hole_rect.top() - pop_h - 16)
-        y = max(14, min(self.height() - pop_h - 14, y))
+        # If target spans most of the window, anchor popover cleanly at bottom-right
+        if self._hole_rect.width() > self.width() * 0.72 and self._hole_rect.height() > self.height() * 0.65:
+            x = self.width() - pop_w - 28
+            y = self.height() - pop_h - 28
+        else:
+            x = self._hole_rect.right() + 16
+            y = self._hole_rect.top()
+            if x + pop_w > self.width() - 16:
+                x = self._hole_rect.left() - pop_w - 16
+            if x < 16:
+                x = max(16, min(self.width() - pop_w - 16, self._hole_rect.left()))
+                y = self._hole_rect.bottom() + 16
+                if y + pop_h > self.height() - 16:
+                    y = max(16, self._hole_rect.top() - pop_h - 16)
+            y = max(16, min(self.height() - pop_h - 16, y))
         self._popover.move(x, y)
         self.update()
 

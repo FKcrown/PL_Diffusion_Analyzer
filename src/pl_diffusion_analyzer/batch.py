@@ -187,6 +187,7 @@ class BatchService:
         *,
         start_ns: float,
         end_ns: float | None = None,
+        step_ns: float | None = None,
     ) -> list[IntensityExport]:
         source = Path(path)
         output = Path(output_path)
@@ -218,14 +219,19 @@ class BatchService:
                 f"but the file only has channels 0..{header.time_channels - 1}"
             )
 
-        channels = range(start_channel, end_channel + 1)
+        ch_step = 1
+        if step_ns is not None and float(step_ns) > 0:
+            native_dt = float(header.time_per_channel_ns or self.config.step_ns)
+            ch_step = max(1, int(round(float(step_ns) / max(1e-9, native_dt))))
+
+        channels = list(range(start_channel, end_channel + 1, ch_step))
         exports: list[IntensityExport] = []
         radius = max(0, self.config.bin_pix2 - 1)
         # Bound the working arrays for the summed-area calculation.
         group_size = max(1, min(32, 64 * 1024**2 // (header.pixel_count * 48)))
         output.parent.mkdir(parents=True, exist_ok=True)
-        for first in range(start_channel, end_channel + 1, group_size):
-            group = np.arange(first, min(first + group_size, end_channel + 1))
+        for g0 in range(0, len(channels), group_size):
+            group = np.asarray(channels[g0 : g0 + group_size], dtype=int)
             if pl_cube is not None:
                 planes = pl_cube.cube[:, :, group]
             else:
