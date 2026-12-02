@@ -1,7 +1,8 @@
 """Fluent Design semantic theme system for PL Diffusion Analyzer v2.0.
 
 Defaults to Windows system theme (Theme.AUTO) with crisp, independent palettes
-for both Light Studio and Dark Lab modes.
+for both Light Studio and Dark Lab modes, preventing OS dark-mode bleed-through
+into Light mode and enforcing the Emerald accent across all Fluent controls.
 """
 
 from __future__ import annotations
@@ -51,17 +52,17 @@ PALETTES: dict[str, ThemePalette] = {
         topbar_bg="#ffffff",
         card_bg="#ffffff",
         subtle_bg="#f7f9fc",
-        seg_bg="#eef1f6",
-        card_border="rgba(15, 23, 42, 0.09)",
-        strong_border="rgba(15, 23, 42, 0.20)",
+        seg_bg="#e8edf5",
+        card_border="rgba(15, 23, 42, 0.10)",
+        strong_border="rgba(15, 23, 42, 0.22)",
         text="#1f2328",
         text_secondary="#475467",
         caption="#667085",
         accent_ink="#0a7b52",
-        accent_soft="rgba(37, 230, 159, 0.16)",
+        accent_soft="rgba(37, 230, 159, 0.18)",
         canvas_bg="#ffffff",
         canvas_fg="#1f2328",
-        canvas_grid="#dde3ec",
+        canvas_grid="#d5dde8",
         warn_bg="#fff8eb",
         warn_border="#f59e0b",
         warn_text="#92400e",
@@ -75,8 +76,8 @@ PALETTES: dict[str, ThemePalette] = {
         card_bg="#1e2227",
         subtle_bg="#171a1e",
         seg_bg="#121518",
-        card_border="rgba(255, 255, 255, 0.08)",
-        strong_border="rgba(255, 255, 255, 0.20)",
+        card_border="rgba(255, 255, 255, 0.09)",
+        strong_border="rgba(255, 255, 255, 0.22)",
         text="#f3f5f7",
         text_secondary="#cfd5dd",
         caption="#949da9",
@@ -104,11 +105,26 @@ def current_palette(theme: Any) -> ThemePalette:
 
 
 def root_qss(pal: ThemePalette) -> str:
+    hover_accent = ACCENT_HOVER_DARK if pal.mode == "dark" else ACCENT_HOVER_LIGHT
+    btn_bg = "#262b32" if pal.mode == "dark" else "#ffffff"
+    btn_hover = "#2f3640" if pal.mode == "dark" else "#f1f5f9"
+    btn_pressed = "#20252b" if pal.mode == "dark" else "#e2e8f0"
+    btn_border = "rgba(255, 255, 255, 0.12)" if pal.mode == "dark" else "rgba(15, 23, 42, 0.14)"
     return f"""
-    QWidget#micaRoot {{
+    QMainWindow, QWidget#micaRoot, QStackedWidget {{
         background-color: {pal.mica_bg};
         color: {pal.text};
         font-family: "Segoe UI Variable Text", "Microsoft YaHei UI", "Segoe UI", sans-serif;
+    }}
+    QSplitter, QSplitter::handle {{
+        background-color: {pal.mica_bg};
+    }}
+    QScrollArea, QScrollArea > QWidget, QScrollArea > QWidget > QWidget {{
+        background-color: transparent;
+        border: none;
+    }}
+    QWidget#transparentHost {{
+        background-color: transparent;
     }}
     QFrame#topHeaderBar {{
         background-color: {pal.topbar_bg};
@@ -129,6 +145,61 @@ def root_qss(pal: ThemePalette) -> str:
         border: 1px solid {pal.card_border};
         border-radius: 8px;
     }}
+    QLabel {{
+        color: {pal.text};
+        background-color: transparent;
+    }}
+    CaptionLabel {{
+        color: {pal.caption};
+        background-color: transparent;
+    }}
+    BodyLabel {{
+        color: {pal.text};
+        background-color: transparent;
+    }}
+    StrongBodyLabel {{
+        color: {pal.text};
+        background-color: transparent;
+    }}
+    PushButton {{
+        background-color: {btn_bg};
+        color: {pal.text};
+        border: 1px solid {btn_border};
+        border-radius: 6px;
+        padding: 4px 10px;
+    }}
+    PushButton:hover {{
+        background-color: {btn_hover};
+    }}
+    PushButton:pressed {{
+        background-color: {btn_pressed};
+    }}
+    PushButton:disabled {{
+        color: {pal.caption};
+        background-color: {pal.subtle_bg};
+    }}
+    PrimaryPushButton {{
+        background-color: {ACCENT_HEX};
+        color: {ACCENT_TEXT_HEX};
+        border: 1px solid {ACCENT_HEX};
+        border-radius: 6px;
+        padding: 4px 12px;
+        font-weight: 600;
+    }}
+    PrimaryPushButton:hover {{
+        background-color: {hover_accent};
+        border: 1px solid {hover_accent};
+        color: {ACCENT_TEXT_HEX};
+    }}
+    PrimaryPushButton:pressed {{
+        background-color: {ACCENT_HOVER_LIGHT};
+        color: {ACCENT_TEXT_HEX};
+    }}
+    PrimaryPushButton:disabled {{
+        background-color: {pal.seg_bg};
+        color: {pal.caption};
+        border: 1px solid {pal.card_border};
+    }}
     """
 
 
@@ -144,6 +215,7 @@ def card_qss(pal: ThemePalette, *, highlight_border: str | None = None) -> str:
 
 
 def segment_button_qss(pal: ThemePalette) -> str:
+    hover_accent = ACCENT_HOVER_DARK if pal.mode == "dark" else ACCENT_HOVER_LIGHT
     return f"""
     TogglePushButton {{
         min-height: 28px;
@@ -163,16 +235,29 @@ def segment_button_qss(pal: ThemePalette) -> str:
         color: {ACCENT_TEXT_HEX};
         border: 1px solid {ACCENT_HEX};
     }}
+    TogglePushButton:checked:hover {{
+        background-color: {hover_accent};
+        color: {ACCENT_TEXT_HEX};
+        border: 1px solid {hover_accent};
+    }}
     """
 
 
 def primary_accent_qss() -> str:
     return f"""
     PrimaryPushButton {{
+        background-color: {ACCENT_HEX};
         color: {ACCENT_TEXT_HEX};
+        border: 1px solid {ACCENT_HEX};
+        border-radius: 6px;
         font-weight: 600;
     }}
+    PrimaryPushButton:hover {{
+        background-color: {ACCENT_HOVER_LIGHT};
+        color: {ACCENT_TEXT_HEX};
+    }}
     PrimaryPushButton:pressed {{
+        background-color: {ACCENT_HOVER_LIGHT};
         color: {ACCENT_TEXT_HEX};
     }}
     """

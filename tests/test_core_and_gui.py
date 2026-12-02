@@ -158,16 +158,23 @@ def test_main_window_v2_offscreen_workflow(qt_app, tmp_path: Path) -> None:
     win.export_results_page._emit_selected()
     assert win.stack.currentIndex() == 2
 
-    # Page 3: inject precomputed MSD series, verify raw-space OLS table & log warning banner
+    # Page 3: inject precomputed MSD series, verify fit queue list, raw-space OLS table & log warning banner
     t = np.array([-0.2, 0.0, 0.5, 1.0, 2.0, 3.0], dtype=np.float64)
     y = 0.25 * t + 0.05
     series = MsdSeries(path=res.output_path, time_ns=t, msd_um2=y, baseline_ns=0.0)
     win.msd_page.set_precomputed_series([series])
+    assert win.msd_page.fit_queue_table.rowCount() == 1
+    assert win.msd_page.fit_queue_table.item(0, 2).text() == "已完成"
     assert win.msd_page.fit_table.rowCount() >= 1
     assert win.msd_page._last_fit_rows[0][4] == pytest.approx(0.25, rel=1e-5)
 
     win.msd_page._preset_log_log()
     assert not win.msd_page.log_warn_banner.isHidden()
+
+    # Fast in-place redraw + frame cache verification on Page 1
+    win.switch_page(0)
+    win.preview_page._refresh_current_frame(is_peak=False)
+    assert len(win.preview_page._frame_cache) >= 1
 
     # Spotlight tour navigation
     win.tour_overlay.start(0)

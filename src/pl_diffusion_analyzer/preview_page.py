@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+from collections import OrderedDict
 from dataclasses import replace
 import math
+import os
 from pathlib import Path
 from typing import Any
 
@@ -11,7 +13,7 @@ import numpy as np
 from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg as FigureCanvas
 from matplotlib.colors import LinearSegmentedColormap
 from matplotlib.figure import Figure
-from PySide6.QtCore import QObject, Qt, QThread, Signal, Slot
+from PySide6.QtCore import QObject, Qt, QThread, QTimer, Signal, Slot
 from PySide6.QtGui import QIntValidator
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -39,6 +41,7 @@ from qfluentwidgets import (
     ComboBox,
     DoubleSpinBox,
     FluentIcon,
+    IndeterminateProgressBar,
     LineEdit,
     PrimaryPushButton,
     PushButton,
@@ -146,6 +149,39 @@ class SdtConvertWorker(QObject):
         self.finished.emit()
 
 
+class _PeakLoadWorker(QObject):
+    """Background worker to load SDT/ASC cube, locate peak time, and compute peak frame."""
+
+    loaded = Signal(int, object, float, object)  # gen, path, peak_time_ns, PreviewFrame
+    failed = Signal(int, object, str)
+    finished = Signal(int)
+
+    def __init__(self, gen: int, path: Path, cfg: BatchConfig) -> None:
+        super().__init__()
+        self._gen = gen
+        self._path = path
+        self._cfg = cfg
+
+    @Slot()
+    def run(self) -> None:
+        try:
+            peak = find_peak_time_window(
+                self._path,
+                window_channels=1,
+                metric="max_pixel",
+                spatial_radius=max(0, self._cfg.bin_pix2 - 1),
+                time_step_ns=self._cfg.step_ns,
+                display_channel_offset=self._cfg.display_channel_offset,
+            )
+            peak_t = float(peak.display_time_ns)
+            frame = BatchService(self._cfg).load_preview(self._path, peak_t)
+            self.loaded.emit(self._gen, self._path, peak_t, frame)
+        except Exception as exc:
+            self.failed.emit(self._gen, self._path, str(exc))
+        finally:
+            self.finished.emit(self._gen)
+
+
 class PlImageCanvas(FigureCanvas):
     """Interactive 2D PL heatmap canvas with crosshair, oblique ribbon & tracked peak marker."""
 
@@ -162,6 +198,12 @@ class PlImageCanvas(FigureCanvas):
         self._chart_font = chart_font
         self._preview: PreviewFrame | None = None
         self._ax = None
+        self._im = None
+        self._cb = None
+        self._vline = None
+        self._hline = None
+        self._title_obj = None
+        self._fast_meta: tuple[tuple[int, int], str, str, bool] | None = None
         self._cmap_name = "emerald"
         self._cursor_x = 0
         self._cursor_y = 0
@@ -182,11 +224,18 @@ class PlImageCanvas(FigureCanvas):
     def clear_plot(self, message: str = "请选择或导入 SDT / ASC 文件以预览二维光致发光强度") -> None:
         self._preview = None
         self._line_overlay = None
+        self._im = None
+        self._cb = None
+        self._vline = None
+        self._hline = None
+        self._title_obj = None
+        self._fast_meta = None
         pal = current_palette(qconfig.theme)
+        self.setStyleSheet(f"background-color: {pal.canvas_bg};")
         self.figure.clear()
-        self.figure.patch.set_alpha(0)
+        self.figure.patch.set_facecolor(pal.canvas_bg)
         ax = self.figure.add_subplot(111)
-        ax.set_facecolor("none")
+        ax.set_facecolor(pal.canvas_bg)
         ax.set_title(message, fontfamily=self._chart_font, color=pal.caption, fontsize=11)
         ax.set_xticks([])
         ax.set_yticks([])
@@ -234,22 +283,49 @@ class PlImageCanvas(FigureCanvas):
         if self._preview is None:
             return
         pal = current_palette(qconfig.theme)
+        self.setStyleSheet(f"background-color: {pal.canvas_bg};")
+        img = self._preview.image
+        vmin = int(np.min(img)) if img.size else 0
+        vmax = int(np.max(img)) if img.size else 0
+        has_oblique = self._line_overlay is not None
+        meta = (img.shape, self._cmap_name, pal.mode, has_oblique)
+
+        # Fast in-place update during time scrubbing / cursor drag (~10 ms vs ~250 ms full rebuild)
+        if (
+            not has_oblique
+            and self._im is not None
+            and self._cb is not None
+            and self._vline is not None
+            and self._hline is not None
+            and self._title_obj is not None
+            and self._fast_meta == meta
+        ):
+            self._im.set_data(img)
+            self._im.set_clim(vmin, max(vmax, vmin + 1))
+            self._vline.set_xdata([self._cursor_x, self._cursor_x])
+            self._hline.set_ydata([self._cursor_y, self._cursor_y])
+            self._title_obj.set_text(f"二维荧光强度 · {self._preview.selected_time_ns:.2f} ns")
+            self._cb.set_ticks([vmin, vmax] if vmax > vmin else [vmin])
+            self._cb.set_ticklabels([f"Min {vmin}", f"Max {vmax}"] if vmax > vmin else [f"{vmin}"])
+            self.draw_idle()
+            return
+
         self.figure.clear()
-        self.figure.patch.set_alpha(0)
+        self.figure.patch.set_facecolor(pal.canvas_bg)
         ax = self.figure.add_subplot(111)
         self.figure.subplots_adjust(left=0.11, right=0.84, top=0.90, bottom=0.12)
         ax.set_facecolor("#000000")
         self._ax = ax
 
         cmap = EMERALD_CMAP if self._cmap_name == "emerald" else self._cmap_name
-        im = ax.imshow(self._preview.image, cmap=cmap, origin="upper", interpolation="nearest")
+        im = ax.imshow(img, cmap=cmap, origin="upper", interpolation="nearest", vmin=vmin, vmax=max(vmax, vmin + 1))
         ax.set_aspect("equal", adjustable="box")
         ax.set_autoscale_on(False)
 
         # Crosshair
-        alpha_cross = 0.45 if self._line_overlay is not None else 0.92
-        ax.axvline(self._cursor_x, color="#facc15", linewidth=1.1, alpha=alpha_cross)
-        ax.axhline(self._cursor_y, color="#facc15", linewidth=1.1, alpha=alpha_cross)
+        alpha_cross = 0.45 if has_oblique else 0.92
+        vline = ax.axvline(self._cursor_x, color="#facc15", linewidth=1.1, alpha=alpha_cross)
+        hline = ax.axhline(self._cursor_y, color="#facc15", linewidth=1.1, alpha=alpha_cross)
 
         # Oblique sampling ribbon + handles + tracked peak bullseye
         if self._line_overlay is not None:
@@ -270,7 +346,7 @@ class PlImageCanvas(FigureCanvas):
                     zorder=7,
                 )
 
-        ax.set_title(
+        title_obj = ax.set_title(
             f"二维荧光强度 · {self._preview.selected_time_ns:.2f} ns",
             fontfamily=self._chart_font, color=pal.canvas_fg, fontsize=11, fontweight="bold",
         )
@@ -281,14 +357,18 @@ class PlImageCanvas(FigureCanvas):
             sp.set_color(pal.canvas_grid)
 
         cb = self.figure.colorbar(im, ax=ax, fraction=0.045, pad=0.03)
-        vmin = int(np.min(self._preview.image)) if self._preview.image.size else 0
-        vmax = int(np.max(self._preview.image)) if self._preview.image.size else 0
-        cb.set_ticks([vmin, vmax])
-        cb.set_ticklabels([f"Min {vmin}", f"Max {vmax}"])
+        cb.set_ticks([vmin, vmax] if vmax > vmin else [vmin])
+        cb.set_ticklabels([f"Min {vmin}", f"Max {vmax}"] if vmax > vmin else [f"{vmin}"])
         cb.ax.tick_params(colors=pal.canvas_fg, labelsize=8)
         for sp in cb.ax.spines.values():
             sp.set_color(pal.canvas_grid)
 
+        self._im = im
+        self._cb = cb
+        self._vline = vline
+        self._hline = hline
+        self._title_obj = title_obj
+        self._fast_meta = meta
         self.draw_idle()
 
     def _on_press(self, event) -> None:
@@ -379,10 +459,11 @@ class Profile1DCanvas(FigureCanvas):
     def clear_plot(self, message: str = "空间剖面预览") -> None:
         self._last_args = None
         pal = current_palette(qconfig.theme)
+        self.setStyleSheet(f"background-color: {pal.canvas_bg};")
         self.figure.clear()
-        self.figure.patch.set_alpha(0)
+        self.figure.patch.set_facecolor(pal.canvas_bg)
         ax = self.figure.add_subplot(111)
-        ax.set_facecolor("none")
+        ax.set_facecolor(pal.canvas_bg)
         ax.set_title(message, fontfamily=self._chart_font, color=pal.caption, fontsize=10)
         ax.set_xticks([])
         ax.set_yticks([])
@@ -407,10 +488,11 @@ class Profile1DCanvas(FigureCanvas):
             is_oblique=is_oblique, ref_y=ref_y, show_envelope=show_envelope, cursor_um=cursor_um,
         )
         pal = current_palette(qconfig.theme)
+        self.setStyleSheet(f"background-color: {pal.canvas_bg};")
         self.figure.clear()
-        self.figure.patch.set_alpha(0)
+        self.figure.patch.set_facecolor(pal.canvas_bg)
         ax = self.figure.add_subplot(111)
-        ax.set_facecolor("none")
+        ax.set_facecolor(pal.canvas_bg)
 
         sigma_est: float | None = None
         if show_envelope and ref_y is not None and len(ref_y) == len(x_um):
@@ -478,6 +560,16 @@ class PreviewExportPage(QWidget):
         self._worker_thread: QThread | None = None
         self._worker: BatchWorker | None = None
         self._sdt_worker: SdtConvertWorker | None = None
+        self._peak_thread: QThread | None = None
+        self._peak_worker: _PeakLoadWorker | None = None
+        self._load_gen: int = 0
+        self._peak_cache: dict[tuple[Path, int, float, int], tuple[float, PreviewFrame]] = {}
+        self._frame_cache: OrderedDict[tuple[Path, float, int, float], PreviewFrame] = OrderedDict()
+        self._pending_scrub_is_peak: bool = False
+        self._scrub_timer = QTimer(self)
+        self._scrub_timer.setSingleShot(True)
+        self._scrub_timer.setInterval(35)
+        self._scrub_timer.timeout.connect(self._flush_scrub_preview)
         self._cards: list[tuple[SimpleCardWidget, str | None]] = []
         self._seg_buttons: list[TogglePushButton] = []
 
@@ -490,8 +582,8 @@ class PreviewExportPage(QWidget):
 
         # ==================== LEFT COLUMN (300px): DATA ASSETS & COLLAPSIBLE LOG ====================
         left_col = QWidget()
-        left_col.setMinimumWidth(275)
-        left_col.setMaximumWidth(370)
+        left_col.setObjectName("transparentHost")
+        left_col.setMinimumWidth(260)
         left_layout = QVBoxLayout(left_col)
         left_layout.setContentsMargins(0, 0, 6, 0)
         left_layout.setSpacing(10)
@@ -531,16 +623,15 @@ class PreviewExportPage(QWidget):
         center_layout.addWidget(self.profile_card, 2)
         splitter.addWidget(center_col)
 
-        # ==================== RIGHT INSPECTOR (300px): INLINE OBLIQUE + PREVIEW + EXPORT ====================
+        # ==================== RIGHT INSPECTOR: INLINE OBLIQUE + PREVIEW + EXPORT ====================
         right_scroll = QScrollArea()
         right_scroll.setWidgetResizable(True)
         right_scroll.setFrameShape(QFrame.NoFrame)
-        right_scroll.setMinimumWidth(285)
-        right_scroll.setMaximumWidth(355)
-        right_scroll.setStyleSheet("QScrollArea { background: transparent; }")
+        right_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        right_scroll.setMinimumWidth(270)
 
         right_inner = QWidget()
-        right_inner.setStyleSheet("background: transparent;")
+        right_inner.setObjectName("transparentHost")
         right_layout = QVBoxLayout(right_inner)
         right_layout.setContentsMargins(6, 0, 0, 0)
         right_layout.setSpacing(10)
@@ -584,9 +675,9 @@ class PreviewExportPage(QWidget):
         btn_row = QHBoxLayout()
         btn_row.setSpacing(6)
         self.import_files_btn = PrimaryPushButton("导入 SDT / ASC")
-        self.import_files_btn.setIcon(FluentIcon.DOCUMENT)
+        self.import_files_btn.setMinimumWidth(0)
         self.import_dir_btn = PushButton("导入目录")
-        self.import_dir_btn.setIcon(FluentIcon.FOLDER_ADD)
+        self.import_dir_btn.setMinimumWidth(0)
         btn_row.addWidget(self.import_files_btn, 1)
         btn_row.addWidget(self.import_dir_btn, 1)
         layout.addLayout(btn_row)
@@ -707,6 +798,19 @@ class PreviewExportPage(QWidget):
         card._header_row.addWidget(self.cmap_combo)  # type: ignore[attr-defined]
         card._header_row.addWidget(self.peak_time_btn)  # type: ignore[attr-defined]
         card._header_row.addWidget(self.peak_pos_btn)  # type: ignore[attr-defined]
+
+        self.load_progress_wrap = QWidget()
+        self.load_progress_wrap.setObjectName("transparentHost")
+        lp_lay = QHBoxLayout(self.load_progress_wrap)
+        lp_lay.setContentsMargins(0, 0, 0, 0)
+        lp_lay.setSpacing(8)
+        self.load_status_lbl = CaptionLabel("正在解析 SDT 数据并定位峰值...")
+        self.load_progress_bar = IndeterminateProgressBar(self.load_progress_wrap)
+        self.load_progress_bar.setFixedHeight(4)
+        lp_lay.addWidget(self.load_status_lbl)
+        lp_lay.addWidget(self.load_progress_bar, 1)
+        self.load_progress_wrap.hide()
+        layout.addWidget(self.load_progress_wrap)
 
         self.image_canvas = PlImageCanvas(chart_font=self._chart_font)
         layout.addWidget(self.image_canvas, 1)
@@ -1009,11 +1113,11 @@ class PreviewExportPage(QWidget):
         run_row = QHBoxLayout()
         run_row.setSpacing(6)
         self.start_batch_btn = PrimaryPushButton("开始批量导出")
-        self.start_batch_btn.setIcon(FluentIcon.PLAY)
-        self.start_batch_btn.setMinimumHeight(40)
+        self.start_batch_btn.setMinimumWidth(0)
+        self.start_batch_btn.setMinimumHeight(38)
         self.stop_batch_btn = PushButton("停止")
-        self.stop_batch_btn.setIcon(FluentIcon.PAUSE)
-        self.stop_batch_btn.setMinimumHeight(40)
+        self.stop_batch_btn.setMinimumWidth(0)
+        self.stop_batch_btn.setMinimumHeight(38)
         self.stop_batch_btn.setEnabled(False)
         run_row.addWidget(self.start_batch_btn, 2)
         run_row.addWidget(self.stop_batch_btn, 1)
@@ -1239,25 +1343,85 @@ class PreviewExportPage(QWidget):
     def _snap_peak_time(self) -> None:
         if self._active_path is None:
             return
-        try:
-            cfg = self._config()
-            peak = find_peak_time_window(
-                self._active_path,
-                window_channels=1,
-                metric="max_pixel",
-                spatial_radius=max(0, cfg.bin_pix2 - 1),
-                time_step_ns=cfg.step_ns,
-                display_channel_offset=cfg.display_channel_offset,
-            )
-            self._active_peak_time_ns = float(peak.display_time_ns)
-            self.time_slider.blockSignals(True)
-            self.time_slider.setRange(-int(self.pre_peak_spin.value()), max(20, int(round(self.length_ns_spin.value() / cfg.step_ns))))
-            self.time_slider.setValue(0)
-            self.time_slider.blockSignals(False)
-            self.preview_time_edit.setText(f"{self._active_peak_time_ns:.2f}")
-            self._refresh_current_frame(is_peak=True)
-        except Exception as exc:
-            self.log(f"峰值时刻检测失败 ({self._active_path.name})：{exc}")
+        cfg = self._config()
+        path = self._active_path
+        cache_key = (path, cfg.bin_pix2, round(cfg.step_ns, 6), cfg.display_channel_offset)
+        cached = self._peak_cache.get(cache_key)
+        if cached is not None:
+            peak_t, peak_frame = cached
+            self._apply_loaded_peak(path, peak_t, peak_frame, cfg)
+            return
+
+        plat = os.environ.get("QT_QPA_PLATFORM", "").strip().lower()
+        if plat in ("offscreen", "minimal"):
+            try:
+                peak = find_peak_time_window(
+                    path,
+                    window_channels=1,
+                    metric="max_pixel",
+                    spatial_radius=max(0, cfg.bin_pix2 - 1),
+                    time_step_ns=cfg.step_ns,
+                    display_channel_offset=cfg.display_channel_offset,
+                )
+                peak_t = float(peak.display_time_ns)
+                frame = BatchService(cfg).load_preview(path, peak_t)
+                self._peak_cache[cache_key] = (peak_t, frame)
+                self._apply_loaded_peak(path, peak_t, frame, cfg)
+            except Exception as exc:
+                self.log(f"峰值时刻检测失败 ({path.name})：{exc}")
+            return
+
+        self._load_gen += 1
+        gen = self._load_gen
+        self.load_status_lbl.setText(f"正在加载 {path.stem} 并定位峰值时刻...")
+        self.load_progress_wrap.show()
+        self.load_progress_bar.start()
+
+        thread = QThread(self)
+        worker = _PeakLoadWorker(gen, path, cfg)
+        self._peak_thread = thread
+        self._peak_worker = worker
+        worker.moveToThread(thread)
+        thread.started.connect(worker.run)
+        worker.loaded.connect(lambda g, p, pt, fr, ck=cache_key, c=cfg: self._on_peak_loaded(g, p, pt, fr, ck, c))
+        worker.failed.connect(self._on_peak_failed)
+        worker.finished.connect(thread.quit)
+        worker.finished.connect(worker.deleteLater)
+        thread.finished.connect(thread.deleteLater)
+        thread.start()
+
+    def _on_peak_loaded(
+        self,
+        gen: int,
+        path: Path,
+        peak_t: float,
+        frame: PreviewFrame,
+        cache_key: tuple[Path, int, float, int],
+        cfg: BatchConfig,
+    ) -> None:
+        self._peak_cache[cache_key] = (peak_t, frame)
+        if gen != self._load_gen or path != self._active_path:
+            return
+        self.load_progress_bar.stop()
+        self.load_progress_wrap.hide()
+        self._apply_loaded_peak(path, peak_t, frame, cfg)
+
+    def _on_peak_failed(self, gen: int, path: Path, message: str) -> None:
+        if gen == self._load_gen:
+            self.load_progress_bar.stop()
+            self.load_progress_wrap.hide()
+        self.log(f"峰值时刻检测失败 ({path.name})：{message}")
+
+    def _apply_loaded_peak(self, path: Path, peak_t: float, frame: PreviewFrame, cfg: BatchConfig) -> None:
+        self._active_peak_time_ns = peak_t
+        self.time_slider.blockSignals(True)
+        self.time_slider.setRange(-int(self.pre_peak_spin.value()), max(20, int(round(self.length_ns_spin.value() / cfg.step_ns))))
+        self.time_slider.setValue(0)
+        self.time_slider.blockSignals(False)
+        self.preview_time_edit.setText(f"{peak_t:.2f}")
+        fkey = (path, round(peak_t, 4), cfg.bin_pix2, round(cfg.step_ns, 6))
+        self._frame_cache[fkey] = frame
+        self._apply_frame(frame, cfg, is_peak=True)
 
     def _snap_peak_position(self) -> None:
         if self._current_frame is None:
@@ -1270,21 +1434,41 @@ class PreviewExportPage(QWidget):
         if self._active_path is None or self._active_peak_time_ns is None:
             return
         t_ns = self._active_peak_time_ns + step_offset * float(self.step_ns_spin.value())
+        dt_rel = t_ns - self._active_peak_time_ns
+        sign = "+" if dt_rel >= 0 else ""
         self.preview_time_edit.setText(f"{t_ns:.2f}")
-        self._refresh_current_frame(is_peak=(step_offset == 0))
+        self.scrubber_readout.setText(f"{t_ns:.2f} ns ({sign}{dt_rel:.2f} ns)")
+        self._pending_scrub_is_peak = (step_offset == 0)
+        self._scrub_timer.start()
+
+    def _flush_scrub_preview(self) -> None:
+        self._refresh_current_frame(is_peak=self._pending_scrub_is_peak)
 
     def _apply_manual_preview_time(self) -> None:
+        self._scrub_timer.stop()
         self._refresh_current_frame(is_peak=False)
 
     def _refresh_current_frame(self, *, is_peak: bool = False) -> None:
         if self._active_path is None:
             return
-        try:
-            cfg = self._config()
-            frame = BatchService(cfg).load_preview(self._active_path, cfg.preview_time_ns)
-        except Exception as exc:
-            self.log(f"预览失败：{exc}")
-            return
+        cfg = self._config()
+        t_key = round(float(cfg.preview_time_ns or 0.0), 4)
+        fkey = (self._active_path, t_key, cfg.bin_pix2, round(cfg.step_ns, 6))
+        frame = self._frame_cache.get(fkey)
+        if frame is not None:
+            self._frame_cache.move_to_end(fkey)
+        else:
+            try:
+                frame = BatchService(cfg).load_preview(self._active_path, cfg.preview_time_ns)
+            except Exception as exc:
+                self.log(f"预览失败：{exc}")
+                return
+            self._frame_cache[fkey] = frame
+            while len(self._frame_cache) > 96:
+                self._frame_cache.popitem(last=False)
+        self._apply_frame(frame, cfg, is_peak=is_peak)
+
+    def _apply_frame(self, frame: PreviewFrame, cfg: BatchConfig, *, is_peak: bool = False) -> None:
         self._current_frame = frame
         if is_peak or self._active_peak_frame is None:
             self._active_peak_frame = frame

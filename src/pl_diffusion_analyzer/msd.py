@@ -58,7 +58,10 @@ def _origin_width(origin, sheet, model_name: str, x: np.ndarray, y: np.ndarray) 
     width_factor = 2 if model_name == "Gauss" else 1
     amplitude = height * sigma * math.sqrt(2 * math.pi) if model_name == "Gauss" else height
 
-    sheet.rows = len(x)
+    try:
+        sheet.clear()
+    except Exception:
+        pass
     sheet.from_list(0, x.tolist(), axis="X")
     sheet.from_list(1, y.tolist(), axis="Y")
     fit = origin.NLFit(model_name)
@@ -109,7 +112,7 @@ def fit_profiles(
                 for index, y in enumerate(profiles.T):
                     try:
                         widths[index] = _origin_width(origin, sheet, model_name, x, y)
-                    except (RuntimeError, TypeError, ValueError) as exc:
+                    except Exception as exc:
                         on_error(path, f"{times[index]:g} ns 拟合失败：{exc}")
                     on_progress(path, index + 1, len(times))
                 valid = np.flatnonzero(np.isfinite(widths))
@@ -117,7 +120,7 @@ def fit_profiles(
                     raise ValueError("至少需要两个时刻成功拟合才能生成 MSD。")
                 reference = valid[0]
                 on_series(MsdSeries(path, times, widths**2 - widths[reference]**2, float(times[reference])))
-            except (OSError, TypeError, ValueError) as exc:
+            except Exception as exc:
                 on_error(path, str(exc))
     finally:
         origin.exit()

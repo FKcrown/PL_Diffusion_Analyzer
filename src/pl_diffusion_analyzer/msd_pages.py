@@ -388,10 +388,11 @@ class ExportResultsPage(QWidget):
 
     def _redraw(self) -> None:
         pal = current_palette(qconfig.theme)
+        self.canvas.setStyleSheet(f"background-color: {pal.canvas_bg};")
         self.figure.clear()
-        self.figure.patch.set_alpha(0)
+        self.figure.patch.set_facecolor(pal.canvas_bg)
         ax = self.figure.add_subplot(111)
-        ax.set_facecolor("none")
+        ax.set_facecolor(pal.canvas_bg)
 
         if self._active_path is None or not self._active_path.exists():
             ax.set_title("请选择或导入剖面 CSV 以核查多时刻演化", fontfamily=self._chart_font, color=pal.caption, fontsize=10.5)
@@ -522,20 +523,23 @@ class _IntervalCard(QFrame):
         head.addWidget(self.color_bar)
 
         self.name_edit = LineEdit(self)
+        self.name_edit.setMinimumWidth(0)
         self.name_edit.setText(interval.name)
         self.name_edit.setPlaceholderText(f"区间 R{index + 1}")
         self.name_edit.editingFinished.connect(self.changed.emit)
         head.addWidget(self.name_edit, 1)
 
         self.del_btn = PushButton("移除", self)
-        self.del_btn.setFixedWidth(52)
+        self.del_btn.setFixedWidth(48)
         self.del_btn.clicked.connect(lambda: self.delete_requested.emit(self))
         head.addWidget(self.del_btn)
         root.addLayout(head)
 
-        row = QHBoxLayout()
-        row.setSpacing(6)
+        grid = QGridLayout()
+        grid.setHorizontalSpacing(6)
+        grid.setVerticalSpacing(4)
         self.start_spin = DoubleSpinBox(self)
+        self.start_spin.setMinimumWidth(0)
         self.start_spin.setRange(-1000.0, 10000.0)
         self.start_spin.setDecimals(3)
         self.start_spin.setSingleStep(0.1)
@@ -544,6 +548,7 @@ class _IntervalCard(QFrame):
         self.start_spin.valueChanged.connect(lambda *_: self.changed.emit())
 
         self.end_spin = DoubleSpinBox(self)
+        self.end_spin.setMinimumWidth(0)
         self.end_spin.setRange(-1000.0, 10000.0)
         self.end_spin.setDecimals(3)
         self.end_spin.setSingleStep(0.1)
@@ -551,11 +556,12 @@ class _IntervalCard(QFrame):
         self.end_spin.setValue(interval.end_ns)
         self.end_spin.valueChanged.connect(lambda *_: self.changed.emit())
 
-        row.addWidget(CaptionLabel("起", self))
-        row.addWidget(self.start_spin, 1)
-        row.addWidget(CaptionLabel("止", self))
-        row.addWidget(self.end_spin, 1)
-        root.addLayout(row)
+        grid.addWidget(CaptionLabel("起始时刻", self), 0, 0)
+        grid.addWidget(self.start_spin, 0, 1)
+        grid.addWidget(CaptionLabel("结束时刻", self), 1, 0)
+        grid.addWidget(self.end_spin, 1, 1)
+        grid.setColumnStretch(1, 1)
+        root.addLayout(grid)
 
     def to_interval(self) -> LinearFitInterval:
         return LinearFitInterval(
@@ -626,6 +632,7 @@ class MsdAnalysisPage(QWidget):
         self._paths: list[Path] = []
         self._visible_paths: set[Path] = set()
         self._series_cache: dict[tuple[Path, str], MsdSeries] = {}
+        self._fit_status_map: dict[tuple[Path, str], tuple[str, str]] = {}
         self._style_overrides: dict[Path, tuple[str, str, bool]] = {}
         self._model_name = "GaussAmp"
         self._x_scale = "linear"
@@ -666,11 +673,11 @@ class MsdAnalysisPage(QWidget):
         left_scroll.setWidgetResizable(True)
         left_scroll.setFrameShape(QFrame.NoFrame)
         left_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        left_scroll.setMinimumWidth(265)
-        left_scroll.setMaximumWidth(335)
+        left_scroll.setMinimumWidth(250)
         left_host = QWidget()
+        left_host.setObjectName("transparentHost")
         left_col = QVBoxLayout(left_host)
-        left_col.setContentsMargins(0, 0, 2, 0)
+        left_col.setContentsMargins(0, 0, 4, 0)
         left_col.setSpacing(10)
         left_scroll.setWidget(left_host)
 
@@ -707,9 +714,11 @@ class MsdAnalysisPage(QWidget):
 
         sample_btns = QHBoxLayout()
         sample_btns.setSpacing(6)
-        add_csv_btn = PushButton("导入剖面 CSV", model_card)
+        add_csv_btn = PushButton("导入 CSV", model_card)
+        add_csv_btn.setMinimumWidth(0)
         add_csv_btn.clicked.connect(self._browse_csvs)
-        clear_btn = PushButton("清空样品", model_card)
+        clear_btn = PushButton("清空", model_card)
+        clear_btn.setMinimumWidth(0)
         clear_btn.clicked.connect(self.clear_samples)
         sample_btns.addWidget(add_csv_btn, 1)
         sample_btns.addWidget(clear_btn)
@@ -718,6 +727,19 @@ class MsdAnalysisPage(QWidget):
         self.fit_status_lbl = CaptionLabel("尚未导入剖面 CSV，请从第 2 步送入或直接导入", model_card)
         self.fit_status_lbl.setWordWrap(True)
         m_lay.addWidget(self.fit_status_lbl)
+
+        self.fit_queue_table = TableWidget(model_card)
+        self.fit_queue_table.setColumnCount(3)
+        self.fit_queue_table.setHorizontalHeaderLabels(["#", "拟合顺序", "状态"])
+        self.fit_queue_table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        self.fit_queue_table.setSelectionMode(QAbstractItemView.NoSelection)
+        self.fit_queue_table.verticalHeader().setVisible(False)
+        self.fit_queue_table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeToContents)
+        self.fit_queue_table.horizontalHeader().setSectionResizeMode(1, QHeaderView.Stretch)
+        self.fit_queue_table.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeToContents)
+        self.fit_queue_table.setMinimumHeight(96)
+        self.fit_queue_table.setMaximumHeight(165)
+        m_lay.addWidget(self.fit_queue_table)
         left_col.addWidget(model_card)
 
         # Card 2: Origin Plot Style Presets
@@ -731,6 +753,7 @@ class MsdAnalysisPage(QWidget):
         s_form = QFormLayout()
         s_form.setSpacing(6)
         self.palette_combo = ComboBox(style_card)
+        self.palette_combo.setMinimumWidth(0)
         self._palette_keys = list(ORIGIN_PALETTES.keys())
         for k in self._palette_keys:
             self.palette_combo.addItem(ORIGIN_PALETTES[k][0])
@@ -738,6 +761,7 @@ class MsdAnalysisPage(QWidget):
         s_form.addRow("配色方案", self.palette_combo)
 
         self.symbol_combo = ComboBox(style_card)
+        self.symbol_combo.setMinimumWidth(0)
         self._symbol_keys = list(ORIGIN_SYMBOL_SETS.keys())
         for k in self._symbol_keys:
             self.symbol_combo.addItem(ORIGIN_SYMBOL_SETS[k][0])
@@ -745,6 +769,7 @@ class MsdAnalysisPage(QWidget):
         s_form.addRow("符号序列", self.symbol_combo)
 
         self.symbol_size_spin = DoubleSpinBox(style_card)
+        self.symbol_size_spin.setMinimumWidth(0)
         self.symbol_size_spin.setRange(2.0, 14.0)
         self.symbol_size_spin.setDecimals(1)
         self.symbol_size_spin.setSingleStep(0.5)
@@ -753,6 +778,7 @@ class MsdAnalysisPage(QWidget):
         s_form.addRow("符号尺寸", self.symbol_size_spin)
 
         self.point_skip_spin = SpinBox(style_card)
+        self.point_skip_spin.setMinimumWidth(0)
         self.point_skip_spin.setRange(1, 20)
         self.point_skip_spin.setValue(1)
         self.point_skip_spin.valueChanged.connect(lambda *_: self._redraw_chart())
@@ -807,6 +833,7 @@ class MsdAnalysisPage(QWidget):
         self.ymax_edit = LineEdit(axis_card)
         self.ymax_edit.setPlaceholderText("Y Max")
         for ed in (self.xmin_edit, self.xmax_edit, self.ymin_edit, self.ymax_edit):
+            ed.setMinimumWidth(0)
             ed.editingFinished.connect(self._redraw_chart)
         rng_grid.addWidget(self.xmin_edit, 0, 0)
         rng_grid.addWidget(self.xmax_edit, 0, 1)
@@ -816,11 +843,14 @@ class MsdAnalysisPage(QWidget):
 
         quick_row = QHBoxLayout()
         quick_row.setSpacing(4)
-        btn_auto = PushButton("自动范围", axis_card)
+        btn_auto = PushButton("自动", axis_card)
+        btn_auto.setMinimumWidth(0)
         btn_auto.clicked.connect(self._preset_auto_range)
-        btn_post = PushButton("峰后区间", axis_card)
+        btn_post = PushButton("峰后", axis_card)
+        btn_post.setMinimumWidth(0)
         btn_post.clicked.connect(self._preset_post_peak)
-        btn_loglog = PushButton("双对数坐标", axis_card)
+        btn_loglog = PushButton("双对数", axis_card)
+        btn_loglog.setMinimumWidth(0)
         btn_loglog.clicked.connect(self._preset_log_log)
         for b in (btn_auto, btn_post, btn_loglog):
             quick_row.addWidget(b, 1)
@@ -865,6 +895,7 @@ class MsdAnalysisPage(QWidget):
         self.legend_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.legend_scroll.setFixedHeight(36)
         self.legend_host = QWidget()
+        self.legend_host.setObjectName("transparentHost")
         self.legend_layout = QHBoxLayout(self.legend_host)
         self.legend_layout.setContentsMargins(0, 2, 0, 2)
         self.legend_layout.setSpacing(6)
@@ -930,8 +961,7 @@ class MsdAnalysisPage(QWidget):
         # ---- Right Column: Modern Card-Based Interval Manager ----
         right_card = SimpleCardWidget(self)
         self._cards.append(right_card)
-        right_card.setMinimumWidth(265)
-        right_card.setMaximumWidth(340)
+        right_card.setMinimumWidth(250)
         ri_lay = QVBoxLayout(right_card)
         ri_lay.setContentsMargins(12, 10, 12, 10)
         ri_lay.setSpacing(8)
@@ -944,13 +974,16 @@ class MsdAnalysisPage(QWidget):
         ri_lay.addLayout(ri_head)
 
         ri_btns = QHBoxLayout()
-        ri_btns.setSpacing(5)
+        ri_btns.setSpacing(4)
         add_intv_btn = PrimaryPushButton("新增区间", right_card)
+        add_intv_btn.setMinimumWidth(0)
         add_intv_btn.setStyleSheet(primary_accent_qss())
         add_intv_btn.clicked.connect(self._add_interval)
-        reset_intv_btn = PushButton("恢复默认", right_card)
+        reset_intv_btn = PushButton("默认", right_card)
+        reset_intv_btn.setMinimumWidth(0)
         reset_intv_btn.clicked.connect(self._reset_intervals)
         clear_intv_btn = PushButton("清空", right_card)
+        clear_intv_btn.setMinimumWidth(0)
         clear_intv_btn.clicked.connect(self._clear_intervals)
         ri_btns.addWidget(add_intv_btn, 1)
         ri_btns.addWidget(reset_intv_btn)
@@ -962,6 +995,7 @@ class MsdAnalysisPage(QWidget):
         self.interval_scroll.setFrameShape(QFrame.NoFrame)
         self.interval_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.interval_container = QWidget()
+        self.interval_container.setObjectName("transparentHost")
         self.interval_layout = QVBoxLayout(self.interval_container)
         self.interval_layout.setContentsMargins(0, 0, 2, 0)
         self.interval_layout.setSpacing(8)
@@ -975,7 +1009,7 @@ class MsdAnalysisPage(QWidget):
         splitter.setStretchFactor(0, 0)
         splitter.setStretchFactor(1, 1)
         splitter.setStretchFactor(2, 0)
-        splitter.setSizes([285, 760, 285])
+        splitter.setSizes([305, 720, 305])
 
     # ---- Public API ----
 
@@ -1000,6 +1034,7 @@ class MsdAnalysisPage(QWidget):
         self._paths.clear()
         self._visible_paths.clear()
         self._series_cache.clear()
+        self._fit_status_map.clear()
         self._style_overrides.clear()
         self.sample_count_changed.emit(0)
         self.fit_status_lbl.setText("已清空样品队列")
@@ -1055,6 +1090,9 @@ class MsdAnalysisPage(QWidget):
             return
 
         self.run_fit_btn.setEnabled(False)
+        for p in pending:
+            self._fit_status_map[(p, self._model_name)] = ("排队中", "")
+        self._rebuild_fit_queue_table()
         self.fit_status_lbl.setText(f"正在调用 OriginPro 执行 {self._model_name} 拟合 (0/{len(pending)})...")
         self._fit_thread = QThread(self)
         self._fit_worker = MsdFitWorker(pending, self._model_name)
@@ -1068,13 +1106,34 @@ class MsdAnalysisPage(QWidget):
 
     def _on_series_ready(self, series: MsdSeries) -> None:
         self._series_cache[(series.path, self._model_name)] = series
+        self._fit_status_map[(series.path, self._model_name)] = ("已完成", "")
         self._refresh_all_views()
 
     def _on_fit_progress(self, path: Path, done: int, total: int) -> None:
+        self._fit_status_map[(path, self._model_name)] = (f"{done}/{total}", "")
         self.fit_status_lbl.setText(f"Origin 拟合中：{sample_display_name(path)} ({done}/{total})")
+        self._rebuild_fit_queue_table()
 
     def _on_fit_error(self, path: Path, message: str) -> None:
+        self._fit_status_map[(path, self._model_name)] = ("失败", message)
         self.fit_status_lbl.setText(f"拟合失败 ({sample_display_name(path)})：{message}")
+        self._rebuild_fit_queue_table()
+
+    def _rebuild_fit_queue_table(self) -> None:
+        self.fit_queue_table.setRowCount(len(self._paths))
+        for r, p in enumerate(self._paths):
+            self.fit_queue_table.setItem(r, 0, QTableWidgetItem(str(r + 1)))
+            name_it = QTableWidgetItem(sample_display_name(p))
+            name_it.setToolTip(str(p))
+            self.fit_queue_table.setItem(r, 1, name_it)
+            if (p, self._model_name) in self._series_cache:
+                status_text, tip = "已完成", ""
+            else:
+                status_text, tip = self._fit_status_map.get((p, self._model_name), ("待拟合", ""))
+            st_it = QTableWidgetItem(status_text)
+            if tip:
+                st_it.setToolTip(tip)
+            self.fit_queue_table.setItem(r, 2, st_it)
 
     def _on_fit_finished(self) -> None:
         if self._fit_thread is not None:
@@ -1309,14 +1368,16 @@ class MsdAnalysisPage(QWidget):
         return entries
 
     def _refresh_all_views(self) -> None:
+        self._rebuild_fit_queue_table()
         self._rebuild_legend_pills()
         self._redraw_chart()
         self._rebuild_fit_table()
 
     def _redraw_chart(self) -> None:
         pal = current_palette(qconfig.theme)
+        self.canvas.setStyleSheet(f"background-color: {pal.canvas_bg};")
         self.figure.clear()
-        self.figure.patch.set_alpha(0)
+        self.figure.patch.set_facecolor(pal.canvas_bg)
         ax = self.figure.add_subplot(111)
         ax.set_facecolor(pal.canvas_bg)
 

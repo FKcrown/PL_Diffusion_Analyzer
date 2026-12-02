@@ -8,7 +8,7 @@ import sys
 from pathlib import Path
 
 from PySide6.QtCore import Qt, QTimer
-from PySide6.QtGui import QDragEnterEvent, QDropEvent, QIcon, QPixmap
+from PySide6.QtGui import QColor, QDragEnterEvent, QDropEvent, QIcon, QPalette, QPixmap
 from PySide6.QtWidgets import (
     QApplication,
     QButtonGroup,
@@ -274,6 +274,7 @@ class MainWindow(QMainWindow):
         else:
             self._theme_mode = "auto"
             setTheme(Theme.AUTO)
+        setThemeColor(ACCENT_HEX)
         self._apply_theme_to_tree()
 
     def _on_theme_combo_changed(self, idx: int) -> None:
@@ -281,7 +282,24 @@ class MainWindow(QMainWindow):
 
     def _apply_theme_to_tree(self) -> None:
         pal = current_palette(qconfig.theme)
-        self._root.setStyleSheet(root_qss(pal))
+        # Sync Qt QPalette to prevent Windows OS dark-mode bleed-through in Light Studio mode
+        app = QApplication.instance()
+        if app is not None:
+            qpal = QPalette()
+            qpal.setColor(QPalette.Window, QColor(pal.mica_bg))
+            qpal.setColor(QPalette.WindowText, QColor(pal.text))
+            qpal.setColor(QPalette.Base, QColor(pal.card_bg))
+            qpal.setColor(QPalette.AlternateBase, QColor(pal.subtle_bg))
+            qpal.setColor(QPalette.Text, QColor(pal.text))
+            qpal.setColor(QPalette.Button, QColor(pal.card_bg))
+            qpal.setColor(QPalette.ButtonText, QColor(pal.text))
+            qpal.setColor(QPalette.Highlight, QColor(ACCENT_HEX))
+            qpal.setColor(QPalette.HighlightedText, QColor("#111827"))
+            app.setPalette(qpal)
+
+        css = root_qss(pal)
+        self.setStyleSheet(css)
+        self._root.setStyleSheet(css)
         self._ver_badge.setStyleSheet(pill_badge_qss(pal, kind="accent"))
         nav_qss = segment_button_qss(pal)
         for btn in self._nav_buttons:
