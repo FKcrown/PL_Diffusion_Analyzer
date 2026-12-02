@@ -17,9 +17,10 @@ def _run_package_smoke() -> int:
     app = QApplication.instance() or QApplication(["smoke"])
     win = create_main_window()
     assert APP_NAME in win.windowTitle(), f"Unexpected title: {win.windowTitle()}"
-    assert win.stack.count() == 3, f"Expected 3 pages, got {win.stack.count()}"
+    assert win.stack.count() >= 3, f"Expected >=3 pages, got {win.stack.count()}"
     win.switch_page(1)
     win.switch_page(2)
+    win.switch_page(3)
     win.switch_page(0)
     win.set_theme_mode("light")
     win.set_theme_mode("dark")

@@ -25,6 +25,8 @@ $HiddenImports = @(
     "PySide6.QtGui",
     "PySide6.QtWidgets",
     "PySide6.QtXml",
+    "PySide6.QtSvg",
+    "qframelesswindow",
     "sdtfile",
     "originpro",
     "pl_diffusion_analyzer.batch",

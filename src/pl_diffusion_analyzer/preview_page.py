@@ -641,7 +641,7 @@ class PreviewExportPage(QWidget):
         self._seg_buttons: list[TogglePushButton] = []
 
         root = QHBoxLayout(self)
-        root.setContentsMargins(0, 0, 0, 0)
+        root.setContentsMargins(10, 8, 10, 8)
         root.setSpacing(0)
 
         splitter = QSplitter(Qt.Horizontal)

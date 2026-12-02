@@ -1,8 +1,7 @@
-"""Fluent Design semantic theme system for PL Diffusion Analyzer v2.0.
+"""Authentic WinUI 3 / Fluent Design 2 semantic theme system for PL Diffusion Analyzer v2.0.
 
-Defaults to Windows system theme (Theme.AUTO) with crisp, independent palettes
-for both Light Studio and Dark Lab modes, preventing OS dark-mode bleed-through
-into Light mode and enforcing the Emerald accent across all Fluent controls.
+Designed for MSFluentWindow + Windows 11 Mica translucency, with crisp layered
+card elevation for both Light Studio and Dark Lab modes.
 """
 
 from __future__ import annotations
@@ -48,13 +47,13 @@ class ThemePalette:
 PALETTES: dict[str, ThemePalette] = {
     "light": ThemePalette(
         mode="light",
-        mica_bg="#f3f5f9",
-        topbar_bg="#ffffff",
-        card_bg="#ffffff",
-        subtle_bg="#f7f9fc",
-        seg_bg="#e8edf5",
-        card_border="rgba(15, 23, 42, 0.10)",
-        strong_border="rgba(15, 23, 42, 0.22)",
+        mica_bg="#f3f4f6",
+        topbar_bg="rgba(255, 255, 255, 0.72)",
+        card_bg="rgba(255, 255, 255, 0.82)",
+        subtle_bg="rgba(243, 246, 250, 0.82)",
+        seg_bg="rgba(15, 23, 42, 0.05)",
+        card_border="rgba(15, 23, 42, 0.075)",
+        strong_border="rgba(15, 23, 42, 0.18)",
         text="#1f2328",
         text_secondary="#475467",
         caption="#667085",
@@ -62,7 +61,7 @@ PALETTES: dict[str, ThemePalette] = {
         accent_soft="rgba(37, 230, 159, 0.18)",
         canvas_bg="#ffffff",
         canvas_fg="#1f2328",
-        canvas_grid="#d5dde8",
+        canvas_grid="#dde3ec",
         warn_bg="#fff8eb",
         warn_border="#f59e0b",
         warn_text="#92400e",
@@ -71,25 +70,25 @@ PALETTES: dict[str, ThemePalette] = {
     ),
     "dark": ThemePalette(
         mode="dark",
-        mica_bg="#14171a",
-        topbar_bg="#1b1f24",
-        card_bg="#1e2227",
-        subtle_bg="#171a1e",
-        seg_bg="#121518",
-        card_border="rgba(255, 255, 255, 0.09)",
-        strong_border="rgba(255, 255, 255, 0.22)",
+        mica_bg="#202020",
+        topbar_bg="rgba(32, 32, 32, 0.65)",
+        card_bg="rgba(255, 255, 255, 0.048)",
+        subtle_bg="rgba(255, 255, 255, 0.032)",
+        seg_bg="rgba(255, 255, 255, 0.04)",
+        card_border="rgba(255, 255, 255, 0.075)",
+        strong_border="rgba(255, 255, 255, 0.16)",
         text="#f3f5f7",
         text_secondary="#cfd5dd",
-        caption="#949da9",
+        caption="#9aa3af",
         accent_ink="#3ee09b",
         accent_soft="rgba(37, 230, 159, 0.18)",
-        canvas_bg="#181b1f",
+        canvas_bg="#1c1f24",
         canvas_fg="#e5e9f0",
-        canvas_grid="#343a42",
+        canvas_grid="#323842",
         warn_bg="rgba(245, 158, 11, 0.14)",
-        warn_border="rgba(245, 158, 11, 0.48)",
+        warn_border="rgba(245, 158, 11, 0.45)",
         warn_text="#fcd34d",
-        log_bg="#16191d",
+        log_bg="#181b20",
         track_color=TRACK_CYAN_DARK_HEX,
     ),
 }
@@ -106,18 +105,13 @@ def current_palette(theme: Any) -> ThemePalette:
 
 def root_qss(pal: ThemePalette) -> str:
     hover_accent = ACCENT_HOVER_DARK if pal.mode == "dark" else ACCENT_HOVER_LIGHT
-    btn_bg = "#262b32" if pal.mode == "dark" else "#ffffff"
-    btn_hover = "#2f3640" if pal.mode == "dark" else "#f1f5f9"
-    btn_pressed = "#20252b" if pal.mode == "dark" else "#e2e8f0"
-    btn_border = "rgba(255, 255, 255, 0.12)" if pal.mode == "dark" else "rgba(15, 23, 42, 0.14)"
+    btn_bg = "rgba(255, 255, 255, 0.06)" if pal.mode == "dark" else "rgba(255, 255, 255, 0.85)"
+    btn_hover = "rgba(255, 255, 255, 0.10)" if pal.mode == "dark" else "rgba(241, 245, 249, 0.95)"
+    btn_pressed = "rgba(255, 255, 255, 0.04)" if pal.mode == "dark" else "rgba(226, 232, 240, 0.95)"
+    btn_border = "rgba(255, 255, 255, 0.10)" if pal.mode == "dark" else "rgba(15, 23, 42, 0.11)"
     return f"""
-    QMainWindow, QWidget#micaRoot, QStackedWidget {{
-        background-color: {pal.mica_bg};
-        color: {pal.text};
-        font-family: "Segoe UI Variable Text", "Microsoft YaHei UI", "Segoe UI", sans-serif;
-    }}
     QSplitter, QSplitter::handle {{
-        background-color: {pal.mica_bg};
+        background-color: transparent;
     }}
     QScrollArea, QScrollArea > QWidget, QScrollArea > QWidget > QWidget {{
         background-color: transparent;
@@ -125,15 +119,6 @@ def root_qss(pal: ThemePalette) -> str:
     }}
     QWidget#transparentHost {{
         background-color: transparent;
-    }}
-    QFrame#topHeaderBar {{
-        background-color: {pal.topbar_bg};
-        border-bottom: 1px solid {pal.card_border};
-    }}
-    QFrame#workflowNavPill {{
-        background-color: {pal.seg_bg};
-        border: 1px solid {pal.card_border};
-        border-radius: 9px;
     }}
     QFrame#subPanel {{
         background-color: {pal.subtle_bg};
@@ -209,7 +194,7 @@ def card_qss(pal: ThemePalette, *, highlight_border: str | None = None) -> str:
         "SimpleCardWidget {"
         f"background-color: {pal.card_bg};"
         f"border: 1px solid {border};"
-        "border-radius: 9px;"
+        "border-radius: 8px;"
         "}"
     )
 
@@ -220,9 +205,9 @@ def segment_button_qss(pal: ThemePalette) -> str:
     TogglePushButton {{
         min-height: 28px;
         padding: 3px 10px;
-        background-color: transparent;
+        background-color: {pal.seg_bg};
         color: {pal.text_secondary};
-        border: 1px solid transparent;
+        border: 1px solid {pal.card_border};
         border-radius: 6px;
         font-weight: 600;
     }}

@@ -145,7 +145,9 @@ def test_main_window_v2_offscreen_workflow(qt_app, tmp_path: Path) -> None:
     win = create_main_window()
     assert APP_NAME in win.windowTitle()
     assert win._theme_mode == "auto"
-    assert win.stack.count() == 3
+    assert win.stack.count() >= 3
+    win.switch_page(3)
+    win.switch_page(0)
 
     # Theme transitions
     win.set_theme_mode("light")

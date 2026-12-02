@@ -1,4 +1,4 @@
-"""Main window and entry point for PL Diffusion Analyzer v2.0."""
+"""WinUI 3 MSFluentWindow shell and entry point for PL Diffusion Analyzer v2.0."""
 
 from __future__ import annotations
 
@@ -8,27 +8,32 @@ import sys
 from pathlib import Path
 
 from PySide6.QtCore import Qt, QTimer
-from PySide6.QtGui import QColor, QDragEnterEvent, QDropEvent, QIcon, QPalette, QPixmap
+from PySide6.QtGui import QColor, QDragEnterEvent, QDropEvent, QIcon, QPalette
 from PySide6.QtWidgets import (
     QApplication,
-    QButtonGroup,
-    QFrame,
     QHBoxLayout,
-    QLabel,
-    QMainWindow,
-    QStackedWidget,
+    QScrollArea,
     QVBoxLayout,
     QWidget,
 )
 from qfluentwidgets import (
+    BodyLabel,
     CaptionLabel,
     ComboBox,
     FluentIcon,
+    InfoBadge,
+    InfoBar,
+    InfoBarPosition,
+    MSFluentWindow,
+    NavigationItemPosition,
     PushButton,
+    SettingCardGroup,
+    SimpleCardWidget,
     StrongBodyLabel,
+    SwitchButton,
     SystemThemeListener,
     Theme,
-    TogglePushButton,
+    TitleLabel,
     qconfig,
     setTheme,
     setThemeColor,
@@ -39,10 +44,9 @@ from .preview_page import PreviewExportPage
 from .spotlight_tour import SpotlightTourOverlay, TourStep
 from .theme import (
     ACCENT_HEX,
+    card_qss,
     current_palette,
-    pill_badge_qss,
     root_qss,
-    segment_button_qss,
 )
 
 APP_NAME = "PL Diffusion Analyzer"
@@ -61,112 +65,166 @@ def _load_app_icon() -> QIcon:
     return QIcon()
 
 
-class MainWindow(QMainWindow):
-    """PL Diffusion Analyzer v2.0 primary Fluent workstation window."""
+class _SettingRowCard(SimpleCardWidget):
+    """Compact WinUI 3 style setting card with title, subtitle, and right-aligned control."""
+
+    def __init__(self, title: str, subtitle: str, control: QWidget, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setFixedHeight(66)
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(18, 10, 18, 10)
+        lay.setSpacing(12)
+
+        text_col = QVBoxLayout()
+        text_col.setSpacing(2)
+        text_col.addWidget(StrongBodyLabel(title, self))
+        text_col.addWidget(CaptionLabel(subtitle, self))
+        lay.addLayout(text_col, 1)
+        lay.addWidget(control)
+
+
+class SettingsPage(QScrollArea):
+    """Native WinUI 3 settings page for theme, Mica material, and interactive guide."""
+
+    def __init__(self, main_window: MainWindow) -> None:
+        super().__init__(main_window)
+        self.setObjectName("settingsPage")
+        self._win = main_window
+        self.setWidgetResizable(True)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.setStyleSheet("QScrollArea { background: transparent; border: none; }")
+
+        host = QWidget(self)
+        host.setObjectName("transparentHost")
+        lay = QVBoxLayout(host)
+        lay.setContentsMargins(28, 22, 28, 28)
+        lay.setSpacing(16)
+
+        lay.addWidget(TitleLabel("设置", host))
+
+        # Group 1: Appearance
+        lay.addWidget(StrongBodyLabel("外观与个性化", host))
+        self._cards: list[SimpleCardWidget] = []
+
+        self.theme_combo = ComboBox(host)
+        self.theme_combo.addItems(["自动 (跟随系统)", "浅色工作室", "深色实验室"])
+        self.theme_combo.setFixedWidth(168)
+        self.theme_combo.currentIndexChanged.connect(self._on_theme_changed)
+        c_theme = _SettingRowCard(
+            "应用主题",
+            "调整软件的明暗色彩风格，默认自动跟随 Windows 系统主题",
+            self.theme_combo,
+            host,
+        )
+        self._cards.append(c_theme)
+        lay.addWidget(c_theme)
+
+        self.mica_switch = SwitchButton(host)
+        self.mica_switch.setOnText("开启")
+        self.mica_switch.setOffText("关闭")
+        self.mica_switch.setChecked(not MainWindow._is_headless())
+        self.mica_switch.checkedChanged.connect(self._on_mica_toggled)
+        c_mica = _SettingRowCard(
+            "Windows 11 云母材质 (Mica)",
+            "启用半透明云母背景与 WinUI 3 融合标题栏效果（需要 Windows 11）",
+            self.mica_switch,
+            host,
+        )
+        self._cards.append(c_mica)
+        lay.addWidget(c_mica)
+
+        # Group 2: Help & About
+        lay.addWidget(StrongBodyLabel("帮助与关于", host))
+        tour_btn = PushButton("启动 6 步交互引导", host)
+        tour_btn.clicked.connect(lambda: self._win.tour_overlay.start(0))
+        c_tour = _SettingRowCard(
+            "新手交互引导",
+            "重新高亮演示 SDT 直通导入、二维斜线追踪、导出核查与 Origin MSD 拟合流程",
+            tour_btn,
+            host,
+        )
+        self._cards.append(c_tour)
+        lay.addWidget(c_tour)
+
+        ver_lbl = BodyLabel(f"{APP_NAME} v{APP_VERSION}", host)
+        c_about = _SettingRowCard(
+            "关于软件",
+            "PySide6 + WinUI 3 Fluent Design · 支持原生 .sdt 二进制内存直通与 OriginPro 独立进程拟合",
+            ver_lbl,
+            host,
+        )
+        self._cards.append(c_about)
+        lay.addWidget(c_about)
+        lay.addStretch(1)
+
+        self.setWidget(host)
+
+    def _on_theme_changed(self, idx: int) -> None:
+        self._win.set_theme_mode(["auto", "light", "dark"][idx] if 0 <= idx <= 2 else "auto")
+
+    def _on_mica_toggled(self, checked: bool) -> None:
+        if not MainWindow._is_headless():
+            try:
+                self._win.setMicaEffectEnabled(bool(checked))
+            except Exception:
+                pass
+
+    def refresh_theme(self) -> None:
+        pal = current_palette(qconfig.theme)
+        css = card_qss(pal)
+        for c in self._cards:
+            c.setStyleSheet(css)
+
+
+class MainWindow(MSFluentWindow):
+    """PL Diffusion Analyzer v2.0 authentic WinUI 3 MSFluentWindow workstation."""
 
     def __init__(self) -> None:
         super().__init__()
         self.setWindowTitle(f"{APP_NAME} v{APP_VERSION}")
         self.setWindowIcon(_load_app_icon())
-        self.resize(1440, 880)
+        self.resize(1460, 890)
         self.setMinimumSize(1120, 700)
         self.setAcceptDrops(True)
 
         self._theme_mode = "auto"  # 'auto' | 'light' | 'dark'
         self._counts = [0, 0, 0]
-        self._nav_buttons: list[TogglePushButton] = []
+        self._nav_badges: dict[int, InfoBadge] = {}
 
-        # Root mica container
-        self._root = QWidget(self)
-        self._root.setObjectName("micaRoot")
-        self.setCentralWidget(self._root)
-        root_lay = QVBoxLayout(self._root)
-        root_lay.setContentsMargins(0, 0, 0, 0)
-        root_lay.setSpacing(0)
+        # Enable Windows 11 Mica translucency in interactive mode
+        if not self._is_headless():
+            try:
+                self.setMicaEffectEnabled(True)
+            except Exception:
+                pass
 
-        # ---- 48px Unified Topbar ----
-        self.topbar = QFrame(self._root)
-        self.topbar.setObjectName("topHeaderBar")
-        self.topbar.setFixedHeight(50)
-        tb_lay = QHBoxLayout(self.topbar)
-        tb_lay.setContentsMargins(14, 0, 14, 0)
-        tb_lay.setSpacing(12)
+        # ---- 3 Primary Pages + WinUI 3 Settings Page ----
+        self.preview_page = PreviewExportPage(parent=self)
+        self.preview_page.setObjectName("previewPage")
+        self.export_results_page = ExportResultsPage(parent=self)
+        self.export_results_page.setObjectName("exportResultsPage")
+        self.msd_page = MsdAnalysisPage(parent=self)
+        self.msd_page.setObjectName("msdPage")
+        self.settings_page = SettingsPage(self)
 
-        # Brand mark
-        brand_row = QHBoxLayout()
-        brand_row.setSpacing(8)
-        self._logo_lbl = QLabel(self.topbar)
-        logo_p = _asset_path("asc_pl_processor_icon_64.png")
-        if logo_p.exists():
-            pm = QPixmap(str(logo_p)).scaled(26, 26, Qt.KeepAspectRatio, Qt.SmoothTransformation)
-            self._logo_lbl.setPixmap(pm)
-        self._logo_lbl.setFixedSize(28, 28)
-        brand_row.addWidget(self._logo_lbl)
+        # Compatibility alias for stackedWidget
+        self.stack = self.stackedWidget
+        self._pages = [self.preview_page, self.export_results_page, self.msd_page, self.settings_page]
 
-        title_col = QHBoxLayout()
-        title_col.setSpacing(6)
-        self._brand_title = StrongBodyLabel(APP_NAME, self.topbar)
-        self._brand_title.setStyleSheet("font-size: 14.5px; font-weight: 700;")
-        self._ver_badge = CaptionLabel(f"v{APP_VERSION}", self.topbar)
-        title_col.addWidget(self._brand_title)
-        title_col.addWidget(self._ver_badge)
-        brand_row.addLayout(title_col)
-        tb_lay.addLayout(brand_row)
-        tb_lay.addStretch(1)
-
-        # Center Capsule 3-Step Workflow Navigation
-        self.nav_pill = QFrame(self.topbar)
-        self.nav_pill.setObjectName("workflowNavPill")
-        pill_lay = QHBoxLayout(self.nav_pill)
-        pill_lay.setContentsMargins(4, 3, 4, 3)
-        pill_lay.setSpacing(4)
-
-        self.nav_group = QButtonGroup(self)
-        self.nav_group.setExclusive(True)
-        nav_labels = [
-            "1  PL 预览与导出 (0)",
-            "2  导出结果 (0)",
-            "3  MSD 分析 (0)",
+        self._nav_items = [
+            self.addSubInterface(self.preview_page, FluentIcon.PHOTO, "预览", position=NavigationItemPosition.TOP),
+            self.addSubInterface(self.export_results_page, FluentIcon.DOCUMENT, "结果", position=NavigationItemPosition.TOP),
+            self.addSubInterface(self.msd_page, FluentIcon.SPEED_HIGH, "MSD", position=NavigationItemPosition.TOP),
         ]
-        for idx, text in enumerate(nav_labels):
-            btn = TogglePushButton(text, self.nav_pill)
-            btn.setFixedHeight(32)
-            if idx == 0:
-                btn.setChecked(True)
-            self.nav_group.addButton(btn, idx)
-            self._nav_buttons.append(btn)
-            pill_lay.addWidget(btn)
-        self.nav_group.idClicked.connect(self.switch_page)
-        tb_lay.addWidget(self.nav_pill)
-        tb_lay.addStretch(1)
-
-        # Right Utilities: Guided Tour + Theme Switcher
-        self.tour_btn = PushButton("使用引导", self.topbar)
-        self.tour_btn.setIcon(FluentIcon.HELP)
-        self.tour_btn.setFixedHeight(30)
-        self.tour_btn.clicked.connect(lambda: self.tour_overlay.start(0))
-        tb_lay.addWidget(self.tour_btn)
-
-        self.theme_combo = ComboBox(self.topbar)
-        self.theme_combo.addItems(["自动 (跟随系统)", "浅色工作室", "深色实验室"])
-        self.theme_combo.setCurrentIndex(0)
-        self.theme_combo.setFixedWidth(136)
-        self.theme_combo.setFixedHeight(30)
-        self.theme_combo.currentIndexChanged.connect(self._on_theme_combo_changed)
-        tb_lay.addWidget(self.theme_combo)
-
-        root_lay.addWidget(self.topbar)
-
-        # ---- 3-Page Stacked Workstation ----
-        self.stack = QStackedWidget(self._root)
-        self.preview_page = PreviewExportPage(parent=self.stack)
-        self.export_results_page = ExportResultsPage(parent=self.stack)
-        self.msd_page = MsdAnalysisPage(parent=self.stack)
-
-        self.stack.addWidget(self.preview_page)
-        self.stack.addWidget(self.export_results_page)
-        self.stack.addWidget(self.msd_page)
-        root_lay.addWidget(self.stack, 1)
+        self.navigationInterface.addItem(
+            routeKey="guidedTourAction",
+            icon=FluentIcon.HELP,
+            text="引导",
+            onClick=lambda: self.tour_overlay.start(0),
+            selectable=False,
+            position=NavigationItemPosition.BOTTOM,
+        )
+        self.addSubInterface(self.settings_page, FluentIcon.SETTING, "设置", position=NavigationItemPosition.BOTTOM)
 
         # ---- Cross-Page Signal Wiring ----
         self.preview_page.queue_count_changed.connect(lambda n: self._update_nav_count(0, n))
@@ -191,8 +249,8 @@ class MainWindow(QMainWindow):
                 TourStep(
                     0,
                     lambda: self.preview_page.queue_card,
-                    "2. 样品队列与峰值定位",
-                    "在队列中勾选需要批处理的样品，单击任意行即可在中央热图实时预览，并自动锁定全局时间峰值 t₀。",
+                    "2. 样品队列与静默预加载",
+                    "在队列中勾选批处理样品，单击任意行实时预览；浏览当前样品时，后台自动预加载其余文件的峰值热图。",
                 ),
                 TourStep(
                     0,
@@ -204,7 +262,7 @@ class MainWindow(QMainWindow):
                     0,
                     lambda: self.preview_page.export_param_card,
                     "4. 一键批量导出剖面 CSV",
-                    "设置空间标定与时间窗口后执行批量导出，生成的剖面 CSV 将自动流转至“导出结果”页。",
+                    "设置空间标定与时间窗口后执行批量导出，生成的剖面 CSV 将自动流转至“结果”页。",
                 ),
                 TourStep(
                     1,
@@ -215,8 +273,8 @@ class MainWindow(QMainWindow):
                 TourStep(
                     2,
                     lambda: self.msd_page,
-                    "6. Origin 级 MSD 拟合与出版级导出",
-                    "调用 OriginPro 执行 GaussAmp / Gauss 拟合，拖拽画布新建分段线性区间（原始空间 OLS），并导出 300/600 DPI 科研图件。",
+                    "6. 独立进程 Origin 拟合与出版级导出",
+                    "在独立子进程中执行 OriginPro 高斯拟合（支持暂停/停止，界面全程不卡顿），支持区间拖拽与对数坐标拟合。",
                 ),
             ],
             switch_tab=self.switch_page,
@@ -240,73 +298,95 @@ class MainWindow(QMainWindow):
         return plat in ("offscreen", "minimal") or os.environ.get("PL_DIFFUSION_PACKAGE_SMOKE") == "1"
 
     def switch_page(self, index: int) -> None:
-        if not (0 <= index < self.stack.count()):
-            return
-        self.stack.setCurrentIndex(index)
-        if 0 <= index < len(self._nav_buttons):
-            self._nav_buttons[index].setChecked(True)
+        if 0 <= index < len(self._pages):
+            self.switchTo(self._pages[index])
 
     def _update_nav_count(self, step_idx: int, count: int) -> None:
         self._counts[step_idx] = max(0, int(count))
-        titles = [
-            f"1  PL 预览与导出 ({self._counts[0]})",
-            f"2  导出结果 ({self._counts[1]})",
-            f"3  MSD 分析 ({self._counts[2]})",
-        ]
-        if 0 <= step_idx < len(self._nav_buttons):
-            self._nav_buttons[step_idx].setText(titles[step_idx])
+        if not (0 <= step_idx < len(self._nav_items)):
+            return
+        nav_item = self._nav_items[step_idx]
+        old = self._nav_badges.pop(step_idx, None)
+        if old is not None:
+            old.deleteLater()
+        if self._counts[step_idx] > 0:
+            badge = InfoBadge.attension(
+                text=str(self._counts[step_idx]),
+                parent=nav_item.parent(),
+                target=nav_item,
+            )
+            self._nav_badges[step_idx] = badge
 
     def _on_batch_exported(self, csv_paths: list[Path]) -> None:
         self.export_results_page.add_csv_files(csv_paths)
+        if not self._is_headless():
+            InfoBar.success(
+                title="批量导出完成",
+                content=f"已生成 {len(csv_paths)} 份剖面 CSV，可前往左侧“结果”页核查。",
+                orient=Qt.Horizontal,
+                isClosable=True,
+                position=InfoBarPosition.TOP_RIGHT,
+                duration=4000,
+                parent=self,
+            )
 
     def _on_send_to_msd(self, csv_paths: list[Path]) -> None:
         self.msd_page.load_profile_files(csv_paths, auto_fit=False)
         self.switch_page(2)
+        if not self._is_headless():
+            InfoBar.info(
+                title="已送入 MSD 分析",
+                content=f"共载入 {len(csv_paths)} 份剖面 CSV，点击“执行 Origin 拟合”即可开始。",
+                orient=Qt.Horizontal,
+                isClosable=True,
+                position=InfoBarPosition.TOP_RIGHT,
+                duration=3500,
+                parent=self,
+            )
 
     def set_theme_mode(self, mode: str) -> None:
         normalized = mode.strip().lower()
         if normalized == "light":
             self._theme_mode = "light"
             setTheme(Theme.LIGHT)
+            combo_idx = 1
         elif normalized == "dark":
             self._theme_mode = "dark"
             setTheme(Theme.DARK)
+            combo_idx = 2
         else:
             self._theme_mode = "auto"
             setTheme(Theme.AUTO)
+            combo_idx = 0
+        self.settings_page.theme_combo.blockSignals(True)
+        self.settings_page.theme_combo.setCurrentIndex(combo_idx)
+        self.settings_page.theme_combo.blockSignals(False)
         setThemeColor(ACCENT_HEX)
         self._apply_theme_to_tree()
 
-    def _on_theme_combo_changed(self, idx: int) -> None:
-        self.set_theme_mode(["auto", "light", "dark"][idx] if 0 <= idx <= 2 else "auto")
-
     def _apply_theme_to_tree(self) -> None:
         pal = current_palette(qconfig.theme)
-        # Sync Qt QPalette to prevent Windows OS dark-mode bleed-through in Light Studio mode
         app = QApplication.instance()
         if app is not None:
             qpal = QPalette()
             qpal.setColor(QPalette.Window, QColor(pal.mica_bg))
             qpal.setColor(QPalette.WindowText, QColor(pal.text))
-            qpal.setColor(QPalette.Base, QColor(pal.card_bg))
+            qpal.setColor(QPalette.Base, QColor(pal.canvas_bg))
             qpal.setColor(QPalette.AlternateBase, QColor(pal.subtle_bg))
             qpal.setColor(QPalette.Text, QColor(pal.text))
-            qpal.setColor(QPalette.Button, QColor(pal.card_bg))
+            qpal.setColor(QPalette.Button, QColor(pal.canvas_bg))
             qpal.setColor(QPalette.ButtonText, QColor(pal.text))
             qpal.setColor(QPalette.Highlight, QColor(ACCENT_HEX))
             qpal.setColor(QPalette.HighlightedText, QColor("#111827"))
             app.setPalette(qpal)
 
         css = root_qss(pal)
-        self.setStyleSheet(css)
-        self._root.setStyleSheet(css)
-        self._ver_badge.setStyleSheet(pill_badge_qss(pal, kind="accent"))
-        nav_qss = segment_button_qss(pal)
-        for btn in self._nav_buttons:
-            btn.setStyleSheet(nav_qss)
+        for page in self._pages:
+            page.setStyleSheet(css)
         self.preview_page.refresh_theme()
         self.export_results_page.refresh_theme()
         self.msd_page.refresh_theme()
+        self.settings_page.refresh_theme()
         self.tour_overlay.refresh_theme()
 
     # ---- Drag & Drop Support ----
