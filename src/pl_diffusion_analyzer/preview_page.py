@@ -14,8 +14,8 @@ from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg as FigureCanvas
 from matplotlib.colors import LinearSegmentedColormap
 from matplotlib.figure import Figure
 from mpl_toolkits.axes_grid1 import make_axes_locatable
-from PySide6.QtCore import QObject, Qt, QThread, QTimer, Signal, Slot
-from PySide6.QtGui import QIntValidator
+from PySide6.QtCore import QObject, QSize, Qt, QThread, QTimer, Signal, Slot
+from PySide6.QtGui import QFont, QIntValidator
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QButtonGroup,
@@ -48,6 +48,7 @@ from qfluentwidgets import (
     PrimaryPushButton,
     ProgressBar,
     PushButton,
+    ScrollArea,
     SimpleCardWidget,
     Slider,
     SpinBox,
@@ -660,7 +661,7 @@ class PreviewExportPage(QWidget):
         # ==================== LEFT COLUMN: DATA ASSETS & COLLAPSIBLE LOG ====================
         left_col = QWidget()
         left_col.setObjectName("transparentHost")
-        left_col.setMinimumWidth(320)
+        left_col.setMinimumWidth(290)
         left_layout = QVBoxLayout(left_col)
         left_layout.setContentsMargins(0, 0, 6, 0)
         left_layout.setSpacing(10)
@@ -675,7 +676,7 @@ class PreviewExportPage(QWidget):
 
         # ==================== CENTER STAGE (1fr): WIDE 2D HEATMAP + TIME SCRUBBER + 1D PROFILE ====================
         center_col = QWidget()
-        center_col.setMinimumWidth(460)
+        center_col.setMinimumWidth(440)
         center_layout = QVBoxLayout(center_col)
         center_layout.setContentsMargins(4, 0, 4, 0)
         center_layout.setSpacing(10)
@@ -687,11 +688,12 @@ class PreviewExportPage(QWidget):
         splitter.addWidget(center_col)
 
         # ==================== RIGHT INSPECTOR: INLINE OBLIQUE + PREVIEW + EXPORT ====================
-        right_scroll = QScrollArea()
+        right_scroll = ScrollArea()
         right_scroll.setWidgetResizable(True)
         right_scroll.setFrameShape(QFrame.NoFrame)
         right_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        right_scroll.setMinimumWidth(335)
+        right_scroll.enableTransparentBackground()
+        right_scroll.setMinimumWidth(310)
         right_scroll.setMaximumWidth(400)
 
         right_inner = QWidget()
@@ -710,9 +712,9 @@ class PreviewExportPage(QWidget):
         right_scroll.setWidget(right_inner)
         splitter.addWidget(right_scroll)
 
-        splitter.setSizes([340, 670, 360])
+        splitter.setSizes([335, 675, 350])
         self.refresh_theme()
-        self.log("就绪：默认 SDT 原生二进制内存直通（免转 ASC），兼容历史 ASC 文件导入。")
+        self.log("就绪")
 
     # -------------------- Card Builders --------------------
     def _make_card(self, title: str, *, highlight_border: str | None = None) -> tuple[SimpleCardWidget, QVBoxLayout]:
@@ -826,8 +828,8 @@ class PreviewExportPage(QWidget):
 
         bar = QHBoxLayout()
         bar.setContentsMargins(0, 0, 0, 0)
-        self.log_summary_lbl = CaptionLabel("运行日志：就绪")
-        self.log_summary_lbl.setMinimumWidth(140)
+        self.log_summary_lbl = CaptionLabel("就绪")
+        self.log_summary_lbl.setMinimumWidth(120)
         self.toggle_log_btn = PushButton("展开日志")
         bar.addWidget(self.log_summary_lbl, 1)
         bar.addWidget(self.toggle_log_btn)
@@ -836,7 +838,7 @@ class PreviewExportPage(QWidget):
         self.log_edit = TextEdit()
         self.log_edit.setReadOnly(True)
         self.log_edit.setFixedHeight(135)
-        self.log_edit.setStyleSheet("font-family: 'Cascadia Mono', Consolas, monospace; font-size: 11px;")
+        self.log_edit.setFont(QFont("Cascadia Mono", 9))
         self.log_edit.hide()
         d_layout.addWidget(self.log_edit)
 
@@ -891,13 +893,15 @@ class PreviewExportPage(QWidget):
         s_layout.setSpacing(8)
         s_layout.addWidget(CaptionLabel("预览时刻"))
         self.time_prev_btn = ToolButton(FluentIcon.CARE_LEFT_SOLID)
-        self.time_prev_btn.setFixedSize(30, 30)
+        self.time_prev_btn.setFixedSize(26, 26)
+        self.time_prev_btn.setIconSize(QSize(11, 11))
         self.time_prev_btn.setToolTip("上一帧")
         self.time_slider = Slider(Qt.Horizontal)
         self.time_slider.setRange(-6, 100)  # ticks in units of step_ns relative to peak
         self.time_slider.setValue(0)
         self.time_next_btn = ToolButton(FluentIcon.CARE_RIGHT_SOLID)
-        self.time_next_btn.setFixedSize(30, 30)
+        self.time_next_btn.setFixedSize(26, 26)
+        self.time_next_btn.setIconSize(QSize(11, 11))
         self.time_next_btn.setToolTip("下一帧")
         self.scrubber_readout = CaptionLabel("- ns (Δt = 0.00 ns)")
         self.scrubber_readout.setStyleSheet("font-family: 'Cascadia Mono', Consolas, monospace;")
@@ -1468,6 +1472,7 @@ class PreviewExportPage(QWidget):
         cache_key = (path, cfg.bin_pix2, round(cfg.step_ns, 6), cfg.display_channel_offset)
         cached = self._peak_cache.get(cache_key)
         if cached is not None:
+            self._load_gen += 1
             peak_t, peak_frame = cached
             self._apply_loaded_peak(path, peak_t, peak_frame, cfg)
             return
@@ -1534,6 +1539,8 @@ class PreviewExportPage(QWidget):
 
     def _apply_loaded_peak(self, path: Path, peak_t: float, frame: PreviewFrame, cfg: BatchConfig) -> None:
         self._scrub_timer.stop()
+        self.load_progress_bar.stop()
+        self.load_progress_wrap.hide()
         self._active_peak_time_ns = peak_t
         self._syncing_slider = True
         try:

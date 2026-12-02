@@ -197,45 +197,6 @@ def root_qss(pal: ThemePalette) -> str:
         color: {pal.text};
         background-color: transparent;
     }}
-    /* Minimalist WinUI 3 Scrollbars (Vertical & Horizontal) */
-    QScrollBar:vertical {{
-        background: transparent;
-        width: 7px;
-        margin: 2px 1px 2px 1px;
-    }}
-    QScrollBar::handle:vertical {{
-        background: {pal.scroll_thumb};
-        min-height: 28px;
-        border-radius: 3px;
-    }}
-    QScrollBar::handle:vertical:hover {{
-        background: {pal.scroll_thumb_hover};
-    }}
-    QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical,
-    QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical {{
-        background: transparent;
-        height: 0px;
-        border: none;
-    }}
-    QScrollBar:horizontal {{
-        background: transparent;
-        height: 7px;
-        margin: 1px 2px 1px 2px;
-    }}
-    QScrollBar::handle:horizontal {{
-        background: {pal.scroll_thumb};
-        min-width: 28px;
-        border-radius: 3px;
-    }}
-    QScrollBar::handle:horizontal:hover {{
-        background: {pal.scroll_thumb_hover};
-    }}
-    QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal,
-    QScrollBar::add-page:horizontal, QScrollBar::sub-page:horizontal {{
-        background: transparent;
-        width: 0px;
-        border: none;
-    }}
     """
 
 

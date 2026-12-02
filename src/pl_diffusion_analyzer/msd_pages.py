@@ -51,6 +51,7 @@ from qfluentwidgets import (
     PrimaryPushButton,
     ProgressBar,
     PushButton,
+    ScrollArea,
     SimpleCardWidget,
     SpinBox,
     StrongBodyLabel,
@@ -117,12 +118,15 @@ class ExportResultsPage(QWidget):
         left_card, l_lay = self._make_card("本次生成的剖面 CSV 清单")
         top_bar = QHBoxLayout()
         self.import_csv_btn = PushButton("导入外部 CSV")
+        self.import_csv_btn.setIcon(FluentIcon.FOLDER_ADD)
         self.back_btn = PushButton("返回预览与导出")
+        self.back_btn.setIcon(FluentIcon.LEFT_ARROW)
         self.send_msd_btn = PrimaryPushButton("送入 MSD 分析 (0)")
+        self.send_msd_btn.setIcon(FluentIcon.RIGHT_ARROW)
         self.send_msd_btn.setEnabled(False)
         top_bar.addWidget(self.import_csv_btn)
-        top_bar.addWidget(self.back_btn)
         top_bar.addStretch(1)
+        top_bar.addWidget(self.back_btn)
         top_bar.addWidget(self.send_msd_btn)
         l_lay.addLayout(top_bar)
 
@@ -144,6 +148,7 @@ class ExportResultsPage(QWidget):
         self.select_all_chk = CheckBox("全选")
         self.select_all_chk.setChecked(True)
         self.remove_btn = PushButton("移除选中")
+        self.remove_btn.setIcon(FluentIcon.DELETE)
         self.summary_lbl = CaptionLabel("当前暂无导出 CSV。")
         bot.addWidget(self.select_all_chk)
         bot.addWidget(self.remove_btn)
@@ -557,9 +562,10 @@ class _CurveStyleDialog(MessageBoxBase):
         self.viewLayout.addLayout(head_row)
         self.viewLayout.addWidget(CaptionLabel("为任意样品独立设置颜色、几何符号、空心样式及显隐状态", self))
 
-        scroll = QScrollArea(self)
+        scroll = ScrollArea(self)
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.NoFrame)
+        scroll.enableTransparentBackground()
         scroll.setMinimumWidth(480)
         scroll.setMaximumHeight(340)
         host = QWidget()
@@ -850,11 +856,12 @@ class MsdAnalysisPage(QWidget):
         root.addWidget(splitter, 1)
 
         # ---- Left Column: Model + Origin Styling + Axis Scale ----
-        left_scroll = QScrollArea(self)
+        left_scroll = ScrollArea(self)
         left_scroll.setWidgetResizable(True)
         left_scroll.setFrameShape(QFrame.NoFrame)
         left_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        left_scroll.setMinimumWidth(315)
+        left_scroll.enableTransparentBackground()
+        left_scroll.setMinimumWidth(295)
         left_host = QWidget()
         left_host.setObjectName("transparentHost")
         left_col = QVBoxLayout(left_host)
@@ -1126,10 +1133,11 @@ class MsdAnalysisPage(QWidget):
         ch_lay.addLayout(ch_head)
 
         # Clickable Colored Legend Pills Strip
-        self.legend_scroll = QScrollArea(chart_card)
+        self.legend_scroll = ScrollArea(chart_card)
         self.legend_scroll.setWidgetResizable(True)
         self.legend_scroll.setFrameShape(QFrame.NoFrame)
         self.legend_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.legend_scroll.enableTransparentBackground()
         self.legend_scroll.setFixedHeight(36)
         self.legend_host = QWidget()
         self.legend_host.setObjectName("transparentHost")
@@ -1220,30 +1228,30 @@ class MsdAnalysisPage(QWidget):
         ri_lay.addLayout(ri_head)
 
         ri_btns = QHBoxLayout()
-        ri_btns.setSpacing(4)
+        ri_btns.setSpacing(5)
         add_intv_btn = PrimaryPushButton("新增", right_card)
+        add_intv_btn.setIcon(FluentIcon.ADD)
         add_intv_btn.setMinimumWidth(0)
         add_intv_btn.clicked.connect(self._add_interval)
         self.drag_create_btn = TogglePushButton("拖选新建", right_card)
+        self.drag_create_btn.setIcon(FluentIcon.EDIT)
         self.drag_create_btn.setMinimumWidth(0)
         self._seg_btns.append(self.drag_create_btn)
         self.drag_create_btn.toggled.connect(self._on_create_mode_toggled)
         reset_intv_btn = PushButton("默认", right_card)
+        reset_intv_btn.setIcon(FluentIcon.SYNC)
         reset_intv_btn.setMinimumWidth(0)
         reset_intv_btn.clicked.connect(self._reset_intervals)
-        clear_intv_btn = PushButton("清空", right_card)
-        clear_intv_btn.setMinimumWidth(0)
-        clear_intv_btn.clicked.connect(self._clear_intervals)
         ri_btns.addWidget(add_intv_btn, 1)
         ri_btns.addWidget(self.drag_create_btn, 1)
         ri_btns.addWidget(reset_intv_btn)
-        ri_btns.addWidget(clear_intv_btn)
         ri_lay.addLayout(ri_btns)
 
-        self.interval_scroll = QScrollArea(right_card)
+        self.interval_scroll = ScrollArea(right_card)
         self.interval_scroll.setWidgetResizable(True)
         self.interval_scroll.setFrameShape(QFrame.NoFrame)
         self.interval_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.interval_scroll.enableTransparentBackground()
         self.interval_container = QWidget()
         self.interval_container.setObjectName("transparentHost")
         self.interval_layout = QVBoxLayout(self.interval_container)
@@ -1253,13 +1261,21 @@ class MsdAnalysisPage(QWidget):
         self.interval_scroll.setWidget(self.interval_container)
         ri_lay.addWidget(self.interval_scroll, 1)
 
+        ri_footer = QHBoxLayout()
+        ri_footer.addStretch(1)
+        clear_intv_btn = PushButton("清空区间", right_card)
+        clear_intv_btn.setIcon(FluentIcon.BROOM)
+        clear_intv_btn.clicked.connect(self._clear_intervals)
+        ri_footer.addWidget(clear_intv_btn)
+        ri_lay.addLayout(ri_footer)
+
         splitter.addWidget(left_scroll)
         splitter.addWidget(center_host)
         splitter.addWidget(right_card)
         splitter.setStretchFactor(0, 0)
         splitter.setStretchFactor(1, 1)
         splitter.setStretchFactor(2, 0)
-        splitter.setSizes([325, 675, 315])
+        splitter.setSizes([310, 680, 300])
 
     # ---- Public API ----
 

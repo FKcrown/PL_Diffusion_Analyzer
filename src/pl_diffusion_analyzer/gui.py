@@ -12,7 +12,6 @@ from PySide6.QtGui import QColor, QDragEnterEvent, QDropEvent, QFont, QIcon, QPa
 from PySide6.QtWidgets import (
     QApplication,
     QHBoxLayout,
-    QScrollArea,
     QVBoxLayout,
     QWidget,
 )
@@ -28,6 +27,7 @@ from qfluentwidgets import (
     MSFluentWindow,
     NavigationItemPosition,
     PushButton,
+    ScrollArea,
     SimpleCardWidget,
     StrongBodyLabel,
     SystemThemeListener,
@@ -101,7 +101,7 @@ class _SettingRowCard(SimpleCardWidget):
         lay.addWidget(control)
 
 
-class SettingsPage(QScrollArea):
+class SettingsPage(ScrollArea):
     """Native WinUI 3 settings page for theme, accent color, window material, and guide."""
 
     def __init__(self, main_window: MainWindow) -> None:
@@ -110,7 +110,7 @@ class SettingsPage(QScrollArea):
         self._win = main_window
         self.setWidgetResizable(True)
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        self.setStyleSheet("QScrollArea { background: transparent; border: none; }")
+        self.enableTransparentBackground()
 
         host = QWidget(self)
         host.setObjectName("transparentHost")
@@ -221,7 +221,7 @@ class MainWindow(MSFluentWindow):
         self.setWindowTitle(f"{APP_NAME} v{APP_VERSION}")
         self.setWindowIcon(_load_app_icon())
         self.resize(1460, 890)
-        self.setMinimumSize(1120, 700)
+        self.setMinimumSize(1280, 740)
         self.setAcceptDrops(True)
 
         self._theme_mode = "auto"  # 'auto' | 'light' | 'dark'
@@ -370,7 +370,7 @@ class MainWindow(MSFluentWindow):
         if not self._is_headless():
             InfoBar.info(
                 title="已送入 MSD 分析",
-                content=f"共载入 {len(csv_paths)} 份剖面 CSV，点击“执行 Origin 拟合”即可开始。",
+                content=f"共载入 {len(csv_paths)} 份剖面 CSV，点击“执行拟合”即可开始。",
                 orient=Qt.Horizontal,
                 isClosable=True,
                 position=InfoBarPosition.TOP_RIGHT,
