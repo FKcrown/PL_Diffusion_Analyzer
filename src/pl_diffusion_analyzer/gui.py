@@ -221,7 +221,7 @@ class MainWindow(MSFluentWindow):
         self.setWindowTitle(f"{APP_NAME} v{APP_VERSION}")
         self.setWindowIcon(_load_app_icon())
         self.resize(1460, 890)
-        self.setMinimumSize(1280, 740)
+        self.setMinimumSize(1300, 760)
         self.setAcceptDrops(True)
 
         self._theme_mode = "auto"  # 'auto' | 'light' | 'dark'
