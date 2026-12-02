@@ -21,19 +21,19 @@ from qfluentwidgets import (
     CaptionLabel,
     ComboBox,
     FluentIcon,
+    IconWidget,
     InfoBadge,
     InfoBar,
     InfoBarPosition,
     MSFluentWindow,
     NavigationItemPosition,
     PushButton,
-    SettingCardGroup,
     SimpleCardWidget,
     StrongBodyLabel,
-    SwitchButton,
     SystemThemeListener,
     Theme,
     TitleLabel,
+    isDarkTheme,
     qconfig,
     setTheme,
     setThemeColor,
@@ -43,10 +43,12 @@ from .msd_pages import ExportResultsPage, MsdAnalysisPage
 from .preview_page import PreviewExportPage
 from .spotlight_tour import SpotlightTourOverlay, TourStep
 from .theme import (
-    ACCENT_HEX,
+    ACCENT_PRESETS,
     card_qss,
     current_palette,
+    get_accent_hex,
     root_qss,
+    set_accent_hex,
 )
 
 APP_NAME = "PL Diffusion Analyzer"
@@ -66,14 +68,18 @@ def _load_app_icon() -> QIcon:
 
 
 class _SettingRowCard(SimpleCardWidget):
-    """Compact WinUI 3 style setting card with title, subtitle, and right-aligned control."""
+    """Compact WinUI 3 style setting card with left icon, title, subtitle, and right-aligned control."""
 
-    def __init__(self, title: str, subtitle: str, control: QWidget, parent: QWidget | None = None) -> None:
+    def __init__(self, icon: FluentIcon, title: str, subtitle: str, control: QWidget, parent: QWidget | None = None) -> None:
         super().__init__(parent)
-        self.setFixedHeight(66)
+        self.setFixedHeight(68)
         lay = QHBoxLayout(self)
         lay.setContentsMargins(18, 10, 18, 10)
-        lay.setSpacing(12)
+        lay.setSpacing(14)
+
+        ico = IconWidget(icon, self)
+        ico.setFixedSize(20, 20)
+        lay.addWidget(ico)
 
         text_col = QVBoxLayout()
         text_col.setSpacing(2)
@@ -84,7 +90,7 @@ class _SettingRowCard(SimpleCardWidget):
 
 
 class SettingsPage(QScrollArea):
-    """Native WinUI 3 settings page for theme, Mica material, and interactive guide."""
+    """Native WinUI 3 settings page for theme, accent color, window material, and guide."""
 
     def __init__(self, main_window: MainWindow) -> None:
         super().__init__(main_window)
@@ -98,7 +104,7 @@ class SettingsPage(QScrollArea):
         host.setObjectName("transparentHost")
         lay = QVBoxLayout(host)
         lay.setContentsMargins(28, 22, 28, 28)
-        lay.setSpacing(16)
+        lay.setSpacing(14)
 
         lay.addWidget(TitleLabel("设置", host))
 
@@ -108,9 +114,10 @@ class SettingsPage(QScrollArea):
 
         self.theme_combo = ComboBox(host)
         self.theme_combo.addItems(["自动", "深色", "浅色"])
-        self.theme_combo.setFixedWidth(140)
+        self.theme_combo.setFixedWidth(160)
         self.theme_combo.currentIndexChanged.connect(self._on_theme_changed)
         c_theme = _SettingRowCard(
+            FluentIcon.BRUSH,
             "应用主题",
             "调整软件的明暗色彩风格，默认自动跟随 Windows 系统主题",
             self.theme_combo,
@@ -119,15 +126,30 @@ class SettingsPage(QScrollArea):
         self._cards.append(c_theme)
         lay.addWidget(c_theme)
 
-        self.mica_switch = SwitchButton(host)
-        self.mica_switch.setOnText("开启")
-        self.mica_switch.setOffText("关闭")
-        self.mica_switch.setChecked(not MainWindow._is_headless())
-        self.mica_switch.checkedChanged.connect(self._on_mica_toggled)
+        self.accent_combo = ComboBox(host)
+        for label, _ in ACCENT_PRESETS:
+            self.accent_combo.addItem(label)
+        self.accent_combo.setFixedWidth(160)
+        self.accent_combo.currentIndexChanged.connect(self._on_accent_changed)
+        c_accent = _SettingRowCard(
+            FluentIcon.PALETTE,
+            "主题强调色",
+            "自定义主按钮、选中状态、滑块及高光提示的强调色（默认翡翠绿）",
+            self.accent_combo,
+            host,
+        )
+        self._cards.append(c_accent)
+        lay.addWidget(c_accent)
+
+        self.material_combo = ComboBox(host)
+        self.material_combo.addItems(["云母 (Mica)", "云母暗色 (Mica Alt)", "亚克力 (Acrylic)", "无材质 (纯色)"])
+        self.material_combo.setFixedWidth(160)
+        self.material_combo.currentIndexChanged.connect(self._on_material_changed)
         c_mica = _SettingRowCard(
-            "Windows 11 云母材质 (Mica)",
-            "启用半透明云母背景与 WinUI 3 融合标题栏效果（需要 Windows 11）",
-            self.mica_switch,
+            FluentIcon.TRANSPARENT,
+            "窗口背景材质",
+            "选择 Windows 11 半透明云母、亚克力或纯色背景材质",
+            self.material_combo,
             host,
         )
         self._cards.append(c_mica)
@@ -139,6 +161,7 @@ class SettingsPage(QScrollArea):
         tour_btn.setIcon(FluentIcon.HELP)
         tour_btn.clicked.connect(lambda: self._win.tour_overlay.start(0))
         c_tour = _SettingRowCard(
+            FluentIcon.HELP,
             "新手交互引导",
             "高亮演示 SDT 直通导入、二维斜线追踪、导出核查与 Origin MSD 拟合流程",
             tour_btn,
@@ -149,6 +172,7 @@ class SettingsPage(QScrollArea):
 
         ver_lbl = BodyLabel(f"{APP_NAME} v{APP_VERSION}", host)
         c_about = _SettingRowCard(
+            FluentIcon.INFO,
             "关于软件",
             "PySide6 + WinUI 3 Fluent Design · 支持原生 .sdt 二进制内存直通与 OriginPro 独立进程拟合",
             ver_lbl,
@@ -163,12 +187,12 @@ class SettingsPage(QScrollArea):
     def _on_theme_changed(self, idx: int) -> None:
         self._win.set_theme_mode(["auto", "dark", "light"][idx] if 0 <= idx <= 2 else "auto")
 
-    def _on_mica_toggled(self, checked: bool) -> None:
-        if not MainWindow._is_headless():
-            try:
-                self._win.setMicaEffectEnabled(bool(checked))
-            except Exception:
-                pass
+    def _on_accent_changed(self, idx: int) -> None:
+        if 0 <= idx < len(ACCENT_PRESETS):
+            self._win.set_accent_color(ACCENT_PRESETS[idx][1])
+
+    def _on_material_changed(self, idx: int) -> None:
+        self._win.set_window_material(idx)
 
     def refresh_theme(self) -> None:
         pal = current_palette(qconfig.theme)
@@ -362,12 +386,38 @@ class MainWindow(MSFluentWindow):
         self.settings_page.theme_combo.blockSignals(True)
         self.settings_page.theme_combo.setCurrentIndex(combo_idx)
         self.settings_page.theme_combo.blockSignals(False)
-        setThemeColor(ACCENT_HEX)
+        setThemeColor(get_accent_hex())
         self._apply_theme_to_tree()
         QTimer.singleShot(0, self._apply_theme_to_tree)
 
+    def set_accent_color(self, color_hex: str) -> None:
+        set_accent_hex(color_hex)
+        setThemeColor(get_accent_hex())
+        self._apply_theme_to_tree()
+        QTimer.singleShot(0, self._apply_theme_to_tree)
+
+    def set_window_material(self, mode_idx: int) -> None:
+        if self._is_headless():
+            return
+        try:
+            if mode_idx == 0:  # Mica
+                self.setMicaEffectEnabled(True)
+            elif mode_idx == 1:  # Mica Alt
+                self.setMicaEffectEnabled(False)
+                self.windowEffect.setMicaEffect(self.winId(), isDarkMode=isDarkTheme(), isAlt=True)
+            elif mode_idx == 2:  # Acrylic
+                self.setMicaEffectEnabled(False)
+                tint = "202020CC" if isDarkTheme() else "F3F4F6CC"
+                self.windowEffect.setAcrylicEffect(self.winId(), gradientColor=tint)
+            else:  # Solid
+                self.setMicaEffectEnabled(False)
+                self.windowEffect.removeBackgroundEffect(self.winId())
+        except Exception:
+            pass
+
     def _apply_theme_to_tree(self) -> None:
         pal = current_palette()
+        accent = get_accent_hex()
         app = QApplication.instance()
         if app is not None:
             qpal = QPalette()
@@ -378,7 +428,7 @@ class MainWindow(MSFluentWindow):
             qpal.setColor(QPalette.Text, QColor(pal.text))
             qpal.setColor(QPalette.Button, QColor(pal.canvas_bg))
             qpal.setColor(QPalette.ButtonText, QColor(pal.text))
-            qpal.setColor(QPalette.Highlight, QColor(ACCENT_HEX))
+            qpal.setColor(QPalette.Highlight, QColor(accent))
             qpal.setColor(QPalette.HighlightedText, QColor("#111827"))
             app.setPalette(qpal)
 
@@ -432,7 +482,7 @@ def _set_windows_app_id() -> None:
 
 
 def create_main_window() -> MainWindow:
-    setThemeColor(ACCENT_HEX)
+    setThemeColor(get_accent_hex())
     setTheme(Theme.AUTO)
     return MainWindow()
 

@@ -44,6 +44,7 @@ from qfluentwidgets import (
     FluentIcon,
     IndeterminateProgressBar,
     LineEdit,
+    MessageBoxBase,
     PrimaryPushButton,
     ProgressBar,
     PushButton,
@@ -51,6 +52,7 @@ from qfluentwidgets import (
     Slider,
     SpinBox,
     StrongBodyLabel,
+    SubtitleLabel,
     TableWidget,
     TextEdit,
     TogglePushButton,
@@ -63,14 +65,13 @@ from .line_profile import LineProfile
 from .reader import find_peak_time_window, find_peak_time_window_from_cube
 from .sdt_export import SdtOptions, convert_sdt
 from .theme import (
-    ACCENT_HEX,
     OBLIQUE_CORAL_HEX,
     apply_toggle_accent,
     card_qss,
     current_palette,
+    get_accent_hex,
     pill_badge_qss,
     primary_accent_qss,
-    segment_button_qss,
 )
 
 EMERALD_CMAP = LinearSegmentedColormap.from_list("emerald_pl", ["#000000", "#004d24", "#16c987", "#9effd6"])
@@ -418,7 +419,7 @@ class PlImageCanvas(FigureCanvas):
         ax.set_ylabel("Y 像素", fontfamily=self._chart_font, color=pal.canvas_fg, fontsize=9.5)
         ax.tick_params(colors=pal.canvas_fg, labelsize=8.5)
         for sp in ax.spines.values():
-            sp.set_color(pal.canvas_grid)
+            sp.set_color(pal.canvas_spine)
 
         divider = make_axes_locatable(ax)
         cax = divider.append_axes("right", size="4.8%", pad=0.10)
@@ -427,7 +428,7 @@ class PlImageCanvas(FigureCanvas):
         cb.set_ticklabels([f"Min {vmin}", f"Max {vmax}"] if vmax > vmin else [f"{vmin}"])
         cb.ax.tick_params(colors=pal.canvas_fg, labelsize=8)
         for sp in cb.ax.spines.values():
-            sp.set_color(pal.canvas_grid)
+            sp.set_color(pal.canvas_spine)
 
         self._im = im
         self._cb = cb
@@ -583,8 +584,8 @@ class Profile1DCanvas(FigureCanvas):
         ax.set_ylabel("强度 (cts)", fontfamily=self._chart_font, color=pal.canvas_fg, fontsize=9)
         ax.tick_params(colors=pal.canvas_fg, labelsize=8.5)
         for sp in ax.spines.values():
-            sp.set_color(pal.canvas_grid)
-        ax.grid(True, color=pal.canvas_grid, alpha=0.4)
+            sp.set_color(pal.canvas_spine)
+        ax.grid(True, color=pal.canvas_grid, alpha=0.55)
         if show_envelope:
             leg = ax.legend(fontsize=8, frameon=False, loc="upper right")
             for txt in leg.get_texts():
@@ -686,7 +687,6 @@ class PreviewExportPage(QWidget):
         bb_top.setSpacing(8)
         self.batch_banner_title = StrongBodyLabel("正在批量导出剖面 CSV...")
         self.batch_banner_stop_btn = PushButton("停止导出")
-        self.batch_banner_stop_btn.setFixedHeight(26)
         self.batch_banner_stop_btn.clicked.connect(self._stop_batch_export)
         bb_top.addWidget(self.batch_banner_title, 1)
         bb_top.addWidget(self.batch_banner_stop_btn)
@@ -705,7 +705,6 @@ class PreviewExportPage(QWidget):
         toast_layout.setContentsMargins(12, 7, 10, 7)
         self.toast_label = BodyLabel("")
         self.toast_goto_btn = PrimaryPushButton("查看导出结果")
-        self.toast_goto_btn.setFixedHeight(28)
         self.toast_goto_btn.clicked.connect(self.goto_exports_requested.emit)
         toast_layout.addWidget(self.toast_label, 1)
         toast_layout.addWidget(self.toast_goto_btn)
@@ -723,7 +722,7 @@ class PreviewExportPage(QWidget):
         right_scroll.setWidgetResizable(True)
         right_scroll.setFrameShape(QFrame.NoFrame)
         right_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        right_scroll.setMinimumWidth(270)
+        right_scroll.setMinimumWidth(335)
 
         right_inner = QWidget()
         right_inner.setObjectName("transparentHost")
@@ -741,7 +740,7 @@ class PreviewExportPage(QWidget):
         right_scroll.setWidget(right_inner)
         splitter.addWidget(right_scroll)
 
-        splitter.setSizes([355, 690, 315])
+        splitter.setSizes([340, 670, 360])
         self.refresh_theme()
         self.log("就绪：默认 SDT 原生二进制内存直通（免转 ASC），兼容历史 ASC 文件导入。")
 
@@ -788,7 +787,7 @@ class PreviewExportPage(QWidget):
         self.save_asc_chk = CheckBox("额外另存兼容版 ASC")
         self.save_asc_chk.setChecked(False)
         self.sdt_settings_btn = PushButton("SDT 设置")
-        self.sdt_settings_btn.setFixedHeight(26)
+        self.sdt_settings_btn.setIcon(FluentIcon.SETTING)
         p_top.addWidget(self.save_asc_chk, 1)
         p_top.addWidget(self.sdt_settings_btn)
         p_layout.addLayout(p_top)
@@ -860,7 +859,6 @@ class PreviewExportPage(QWidget):
         self.log_summary_lbl = CaptionLabel("运行日志：就绪")
         self.log_summary_lbl.setMinimumWidth(140)
         self.toggle_log_btn = PushButton("展开日志")
-        self.toggle_log_btn.setFixedHeight(24)
         bar.addWidget(self.log_summary_lbl, 1)
         bar.addWidget(self.toggle_log_btn)
         d_layout.addLayout(bar)
@@ -886,14 +884,12 @@ class PreviewExportPage(QWidget):
         self.track_status_pill = CaptionLabel("逐帧追峰")
         self.track_status_pill.hide()
         self.cmap_combo = ComboBox()
-        self.cmap_combo.addItems(["翡翠荧光", "Viridis", "Inferno"])
-        self.cmap_combo.setFixedWidth(96)
+        self.cmap_combo.addItems(["Emerald", "Viridis", "Inferno"])
+        self.cmap_combo.setFixedWidth(104)
         self.peak_time_btn = PushButton("峰值时刻")
         self.peak_time_btn.setIcon(FluentIcon.HISTORY)
-        self.peak_time_btn.setFixedHeight(28)
         self.peak_pos_btn = PushButton("峰值位置")
         self.peak_pos_btn.setIcon(FluentIcon.PIN)
-        self.peak_pos_btn.setFixedHeight(28)
 
         card._header_row.insertWidget(1, self.active_sample_pill)  # type: ignore[attr-defined]
         card._header_row.insertWidget(2, self.track_status_pill)  # type: ignore[attr-defined]
@@ -971,7 +967,7 @@ class PreviewExportPage(QWidget):
         self.pdir_buttons["y"].setChecked(True)
 
         self.open_oblique_btn = PushButton("斜线设置")
-        self.open_oblique_btn.setFixedHeight(28)
+        self.open_oblique_btn.setIcon(FluentIcon.EDIT)
         self.show_env_chk = CheckBox("叠加参考与高斯包络")
         self.show_env_chk.setChecked(True)
         card._header_row.addWidget(self.open_oblique_btn)  # type: ignore[attr-defined]
@@ -993,7 +989,6 @@ class PreviewExportPage(QWidget):
     def _build_inline_oblique_card(self) -> SimpleCardWidget:
         card, layout = self._make_card("斜线剖面设置", highlight_border=OBLIQUE_CORAL_HEX)
         self.hide_oblique_btn = PushButton("隐藏面板")
-        self.hide_oblique_btn.setFixedHeight(24)
         card._header_row.addWidget(self.hide_oblique_btn)  # type: ignore[attr-defined]
 
         # Segment vs Infinite Line Toggle
@@ -1256,7 +1251,7 @@ class PreviewExportPage(QWidget):
         self.active_sample_pill.setStyleSheet(pill_badge_qss(pal, kind="accent"))
         self.track_status_pill.setStyleSheet(pill_badge_qss(pal, kind="info"))
         self.batch_banner.setStyleSheet(
-            f"QFrame#batchBanner {{ background-color: {pal.card_bg}; border: 1.5px solid {ACCENT_HEX}; border-radius: 8px; }}"
+            f"QFrame#batchBanner {{ background-color: {pal.card_bg}; border: 1.5px solid {get_accent_hex()}; border-radius: 8px; }}"
         )
         self.image_canvas.refresh_theme()
         self.profile_canvas.refresh_theme()
@@ -1331,33 +1326,34 @@ class PreviewExportPage(QWidget):
         )
 
     def _open_sdt_settings_dialog(self) -> None:
-        dlg = QDialog(self)
-        dlg.setWindowTitle("SDT 设置")
-        form = QFormLayout(dlg)
-        save_chk = CheckBox("导入 SDT 时额外另存兼容版 ASC 文件")
+        dlg = MessageBoxBase(self.window())
+        dlg.viewLayout.addWidget(SubtitleLabel("SDT 导入与兼容版 ASC 设置", dlg))
+        form = QFormLayout()
+        form.setSpacing(8)
+        save_chk = CheckBox("导入 SDT 时额外另存兼容版 ASC 文件", dlg)
         save_chk.setChecked(self.save_converted_asc)
         form.addRow(save_chk)
-        dir_edit = LineEdit()
+        dir_edit = LineEdit(dlg)
         dir_edit.setText(str(self.sdt_options.output_dir or ""))
         dir_edit.setPlaceholderText("留空则保存在 SDT 同级目录")
         form.addRow("ASC 保存目录", dir_edit)
-        bin_spin = SpinBox()
+        bin_spin = SpinBox(dlg)
         bin_spin.setRange(0, 255)
         bin_spin.setValue(self.sdt_options.spatial_bin)
         form.addRow("空间合并窗口 (0 或奇数)", bin_spin)
-        ov_chk = CheckBox("覆盖同名 ASC 文件")
+        ov_chk = CheckBox("覆盖同名 ASC 文件", dlg)
         ov_chk.setChecked(self.sdt_options.overwrite)
-        ph_chk = CheckBox("同时导出 photons ASC")
+        ph_chk = CheckBox("同时导出 photons ASC", dlg)
         ph_chk.setChecked(self.sdt_options.photons)
-        mp_chk = CheckBox("包含 mapping 文件 (1024 ch)")
+        mp_chk = CheckBox("包含 mapping 文件 (1024 ch)", dlg)
         mp_chk.setChecked(self.sdt_options.include_mapping)
         form.addRow(ov_chk)
         form.addRow(ph_chk)
         form.addRow(mp_chk)
-        btns = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
-        btns.accepted.connect(dlg.accept)
-        btns.rejected.connect(dlg.reject)
-        form.addRow(btns)
+        dlg.viewLayout.addLayout(form)
+        dlg.yesButton.setText("保存设置")
+        dlg.cancelButton.setText("取消")
+        dlg.widget.setMinimumWidth(420)
         if dlg.exec():
             val = bin_spin.value()
             if val > 0 and val % 2 == 0:

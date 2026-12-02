@@ -17,11 +17,11 @@ import numpy as np
 from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg as FigureCanvas
 from matplotlib.figure import Figure
 from PySide6.QtCore import QObject, QProcess, QProcessEnvironment, Qt, QThread, Signal, Slot
+from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
     QButtonGroup,
-    QColorDialog,
     QDialog,
     QFileDialog,
     QFormLayout,
@@ -34,6 +34,7 @@ from PySide6.QtWidgets import (
     QSizePolicy,
     QSplitter,
     QTableWidgetItem,
+    QToolButton,
     QVBoxLayout,
     QWidget,
 )
@@ -41,6 +42,7 @@ from qfluentwidgets import (
     BodyLabel,
     CaptionLabel,
     CheckBox,
+    ColorDialog,
     ComboBox,
     DoubleSpinBox,
     FluentIcon,
@@ -455,8 +457,8 @@ class ExportResultsPage(QWidget):
         ax.set_ylabel(ylabel, fontfamily=self._chart_font, color=pal.canvas_fg)
         ax.tick_params(colors=pal.canvas_fg)
         for sp in ax.spines.values():
-            sp.set_color(pal.canvas_grid)
-        ax.grid(True, color=pal.canvas_grid, alpha=0.45)
+            sp.set_color(pal.canvas_spine)
+        ax.grid(True, color=pal.canvas_grid, alpha=0.55)
         leg = ax.legend(fontsize=8, frameon=False)
         for txt in leg.get_texts():
             txt.set_color(pal.canvas_fg)
@@ -588,11 +590,12 @@ class _CurveStyleDialog(MessageBoxBase):
             cbtn.setStyleSheet(f"PushButton {{ background-color: {color}; color: #ffffff; border: none; border-radius: 5px; font-weight: 600; }}")
 
             def _pick(_=False, holder=color_holder, btn=cbtn, name=sample_display_name(p)):
-                c = QColorDialog.getColor(parent=self, title=f"选择 {name} 颜色")
-                if c.isValid():
-                    holder[0] = c.name()
-                    btn.setText(c.name())
-                    btn.setStyleSheet(f"PushButton {{ background-color: {c.name()}; color: #ffffff; border: none; border-radius: 5px; font-weight: 600; }}")
+                cdlg = ColorDialog(QColor(holder[0]), f"选择 {name} 颜色", parent=self.window(), enableAlpha=False)
+                if cdlg.exec():
+                    cname = cdlg.color.name()
+                    holder[0] = cname
+                    btn.setText(cname)
+                    btn.setStyleSheet(f"PushButton {{ background-color: {cname}; color: #ffffff; border: none; border-radius: 5px; font-weight: 600; }}")
 
             cbtn.clicked.connect(_pick)
             rlay.addWidget(cbtn)
@@ -671,8 +674,9 @@ class _IntervalCard(QFrame):
         self.enable_chk.stateChanged.connect(lambda *_: self.changed.emit())
         head.addWidget(self.enable_chk)
 
-        self.color_btn = PushButton("", self)
-        self.color_btn.setFixedSize(16, 20)
+        self.color_btn = QToolButton(self)
+        self.color_btn.setFixedSize(14, 14)
+        self.color_btn.setCursor(Qt.PointingHandCursor)
         self.color_btn.setToolTip("点击修改此区间颜色")
         self._apply_color_btn()
         self.color_btn.clicked.connect(self._pick_color)
@@ -721,13 +725,14 @@ class _IntervalCard(QFrame):
 
     def _apply_color_btn(self) -> None:
         self.color_btn.setStyleSheet(
-            f"PushButton {{ background-color: {self._color_hex}; border: none; border-radius: 4px; padding: 0px; }}"
+            f"QToolButton {{ background-color: {self._color_hex}; border: none; border-radius: 7px; padding: 0px; }}"
+            f"QToolButton:hover {{ border: 1.5px solid #ffffff; }}"
         )
 
     def _pick_color(self) -> None:
-        c = QColorDialog.getColor(parent=self, title="选择区间颜色")
-        if c.isValid():
-            self._color_hex = c.name()
+        cdlg = ColorDialog(QColor(self._color_hex), "选择区间颜色", parent=self.window(), enableAlpha=False)
+        if cdlg.exec():
+            self._color_hex = cdlg.color.name()
             self._apply_color_btn()
             self.changed.emit()
 
@@ -766,7 +771,7 @@ class _ExportPlotDialog(MessageBoxBase):
         self.annot_chk.setChecked(True)
         form.addRow("拟合标注", self.annot_chk)
 
-        self.scatter_csv_chk = CheckBox("同时导出当前散点图原始数据 CSV（供 Origin 直接绘图）", self)
+        self.scatter_csv_chk = CheckBox("导出当前散点图原始数据CSV", self)
         self.scatter_csv_chk.setChecked(True)
         form.addRow("原始数据", self.scatter_csv_chk)
         self.viewLayout.addLayout(form)
@@ -1597,10 +1602,10 @@ class MsdAnalysisPage(QWidget):
         if target not in self._paths:
             return
         idx = self._paths.index(target)
-        _, marker, hollow = style_for_series(idx, self._palette_key(), self._symbol_key(), self._style_overrides.get(target))
-        chosen = QColorDialog.getColor(parent=self, title=f"选择 {sample_display_name(target)} 颜色")
-        if chosen.isValid():
-            self._style_overrides[target] = (chosen.name(), marker, hollow)
+        cur_color, marker, hollow = style_for_series(idx, self._palette_key(), self._symbol_key(), self._style_overrides.get(target))
+        cdlg = ColorDialog(QColor(cur_color), f"选择 {sample_display_name(target)} 颜色", parent=self.window(), enableAlpha=False)
+        if cdlg.exec():
+            self._style_overrides[target] = (cdlg.color.name(), marker, hollow)
             self._refresh_all_views()
 
     def _open_curve_style_dialog(self) -> None:

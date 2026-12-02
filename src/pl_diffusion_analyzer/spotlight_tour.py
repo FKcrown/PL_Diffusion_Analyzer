@@ -10,7 +10,7 @@ from PySide6.QtGui import QColor, QKeyEvent, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QVBoxLayout, QWidget
 from qfluentwidgets import BodyLabel, CaptionLabel, PrimaryPushButton, PushButton, StrongBodyLabel, qconfig
 
-from .theme import ACCENT_HEX, current_palette, pill_badge_qss, primary_accent_qss
+from .theme import current_palette, get_accent_hex, pill_badge_qss
 
 
 @dataclass(frozen=True)
@@ -57,7 +57,6 @@ class SpotlightTourOverlay(QWidget):
         top_row = QHBoxLayout()
         self._badge = CaptionLabel("步骤 1 / 6")
         self._skip_btn = PushButton("跳过引导")
-        self._skip_btn.setFixedHeight(26)
         self._skip_btn.clicked.connect(self.finish)
         top_row.addWidget(self._badge)
         top_row.addStretch(1)
@@ -97,17 +96,20 @@ class SpotlightTourOverlay(QWidget):
 
     def refresh_theme(self) -> None:
         pal = current_palette(qconfig.theme)
+        accent = get_accent_hex()
         self._popover.setStyleSheet(
             "QFrame#tourPopover {"
             f"background-color: {pal.solid_card_bg};"
-            f"border: 2px solid {ACCENT_HEX};"
+            f"border: 2px solid {accent};"
             "border-radius: 10px;"
             "}"
         )
         self._badge.setStyleSheet(pill_badge_qss(pal, kind="accent"))
         self._title.setStyleSheet(f"color: {pal.text}; font-size: 14px; font-weight: 700; background: transparent;")
         self._desc.setStyleSheet(f"color: {pal.text_secondary}; font-size: 12.5px; background: transparent;")
-        self._next_btn.setStyleSheet(primary_accent_qss())
+        self._next_btn.setStyleSheet("")
+        self._prev_btn.setStyleSheet("")
+        self._skip_btn.setStyleSheet("")
 
     def start(self, index: int = 0) -> None:
         if not self._steps:
@@ -168,7 +170,7 @@ class SpotlightTourOverlay(QWidget):
         self._prev_btn.setEnabled(self._index > 0)
         self._next_btn.setText("完成引导" if self._index == len(self._steps) - 1 else "下一步")
         self._popover.adjustSize()
-        QTimer.singleShot(80, self._position_current_step)
+        QTimer.singleShot(180, self._position_current_step)
 
     def _position_current_step(self) -> None:
         if not self.isVisible() or not self._steps:
@@ -176,10 +178,17 @@ class SpotlightTourOverlay(QWidget):
         self._sync_geometry()
         step = self._steps[self._index]
         target = step.target_getter()
-        bounds = self.rect().adjusted(8, 8, -8, -8)
-        if target is not None and target.isVisible():
-            top_left = target.mapTo(self.parentWidget(), QPoint(0, 0))
-            raw_rect = QRect(top_left, target.size()).adjusted(-4, -4, 4, 4)
+        bounds = self.rect().adjusted(6, 6, -6, -6)
+        parent_win = self.parentWidget()
+        if target is not None and target.isVisible() and parent_win is not None:
+            # Avoid mid-slide animation offset when highlighting an entire stacked sub-page
+            stacked = getattr(parent_win, "stackedWidget", None)
+            if stacked is not None and target.parentWidget() is stacked:
+                top_left = stacked.mapTo(parent_win, QPoint(0, 0))
+                raw_rect = QRect(top_left, stacked.size()).adjusted(-2, -2, 2, 2)
+            else:
+                top_left = target.mapTo(parent_win, QPoint(0, 0))
+                raw_rect = QRect(top_left, target.size()).adjusted(-4, -4, 4, 4)
             self._hole_rect = raw_rect.intersected(bounds)
         else:
             self._hole_rect = QRect(self.width() // 2 - 140, 80, 280, 80)
@@ -216,7 +225,7 @@ class SpotlightTourOverlay(QWidget):
             hole.addRoundedRect(QRectF(self._hole_rect), 10, 10)
             masked = outer.subtracted(hole)
             painter.fillPath(masked, QColor(10, 15, 24, 162))
-            painter.setPen(QPen(QColor(ACCENT_HEX), 2.5))
+            painter.setPen(QPen(QColor(get_accent_hex()), 2.5))
             painter.drawRoundedRect(QRectF(self._hole_rect), 10, 10)
         else:
             painter.fillPath(outer, QColor(10, 15, 24, 162))

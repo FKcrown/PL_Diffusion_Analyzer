@@ -1,8 +1,8 @@
 """Authentic WinUI 3 / Fluent Design 2 semantic theme system for PL Diffusion Analyzer v2.0.
 
-Uses qfluentwidgets.isDarkTheme() so Theme.AUTO always resolves to the exact
-active Windows theme, provides minimalist WinUI 3 scrollbars, and exposes
-explicit segmented-button highlight helpers.
+Preserves qfluentwidgets native WinUI 3 button geometry (icons, padding, 5px radius,
+checked TogglePushButton accent highlight) while supporting dynamic accent presets,
+minimalist WinUI 3 scrollbars, and high-contrast transparent Matplotlib axes.
 """
 
 from __future__ import annotations
@@ -10,16 +10,37 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Iterable
 
+from PySide6.QtGui import QColor
 from qfluentwidgets import isDarkTheme
 
 
 ACCENT_HEX = "#25e69f"
-ACCENT_HOVER_LIGHT = "#1bd490"
-ACCENT_HOVER_DARK = "#3df0ae"
 ACCENT_TEXT_HEX = "#111827"
 OBLIQUE_CORAL_HEX = "#ff5945"
 TRACK_CYAN_HEX = "#0284c7"
 TRACK_CYAN_DARK_HEX = "#38bdf8"
+
+ACCENT_PRESETS: tuple[tuple[str, str], ...] = (
+    ("翡翠绿（默认）", "#25e69f"),
+    ("海湾青", "#009faa"),
+    ("天际蓝", "#0078d4"),
+    ("琥珀金", "#f59e0b"),
+    ("珊瑚红", "#ff5945"),
+    ("极光紫", "#8b5cf6"),
+)
+
+_CURRENT_ACCENT = ACCENT_HEX
+
+
+def get_accent_hex() -> str:
+    return _CURRENT_ACCENT
+
+
+def set_accent_hex(color_hex: str) -> None:
+    global _CURRENT_ACCENT, ACCENT_HEX
+    if QColor(color_hex).isValid():
+        _CURRENT_ACCENT = QColor(color_hex).name()
+        ACCENT_HEX = _CURRENT_ACCENT
 
 
 @dataclass(frozen=True)
@@ -40,6 +61,7 @@ class ThemePalette:
     accent_soft: str
     canvas_bg: str
     canvas_fg: str
+    canvas_spine: str
     canvas_grid: str
     warn_bg: str
     warn_border: str
@@ -50,8 +72,39 @@ class ThemePalette:
     scroll_thumb_hover: str
 
 
-PALETTES: dict[str, ThemePalette] = {
-    "light": ThemePalette(
+def _make_palette(mode: str) -> ThemePalette:
+    c = QColor(_CURRENT_ACCENT)
+    r, g, b = c.red(), c.green(), c.blue()
+    accent_soft = f"rgba({r}, {g}, {b}, 0.18)"
+    if mode == "dark":
+        return ThemePalette(
+            mode="dark",
+            mica_bg="#202020",
+            topbar_bg="rgba(32, 32, 32, 0.65)",
+            card_bg="rgba(255, 255, 255, 0.048)",
+            solid_card_bg="#252930",
+            subtle_bg="rgba(255, 255, 255, 0.032)",
+            seg_bg="rgba(255, 255, 255, 0.05)",
+            card_border="rgba(255, 255, 255, 0.08)",
+            strong_border="rgba(255, 255, 255, 0.18)",
+            text="#f3f5f7",
+            text_secondary="#cfd5dd",
+            caption="#9aa3af",
+            accent_ink=_CURRENT_ACCENT,
+            accent_soft=accent_soft,
+            canvas_bg="#1c1f24",
+            canvas_fg="#e8edf5",
+            canvas_spine="#8f9bad",
+            canvas_grid="#4f5868",
+            warn_bg="rgba(245, 158, 11, 0.14)",
+            warn_border="rgba(245, 158, 11, 0.45)",
+            warn_text="#fcd34d",
+            log_bg="#181b20",
+            track_color=TRACK_CYAN_DARK_HEX,
+            scroll_thumb="rgba(255, 255, 255, 0.22)",
+            scroll_thumb_hover="rgba(255, 255, 255, 0.38)",
+        )
+    return ThemePalette(
         mode="light",
         mica_bg="#f3f4f6",
         topbar_bg="rgba(255, 255, 255, 0.72)",
@@ -64,11 +117,12 @@ PALETTES: dict[str, ThemePalette] = {
         text="#1f2328",
         text_secondary="#475467",
         caption="#667085",
-        accent_ink="#0a7b52",
-        accent_soft="rgba(37, 230, 159, 0.18)",
+        accent_ink=c.darker(140).name(),
+        accent_soft=accent_soft,
         canvas_bg="#ffffff",
         canvas_fg="#1f2328",
-        canvas_grid="#d5dde8",
+        canvas_spine="#475467",
+        canvas_grid="#cfd8e3",
         warn_bg="#fff8eb",
         warn_border="#f59e0b",
         warn_text="#92400e",
@@ -76,34 +130,7 @@ PALETTES: dict[str, ThemePalette] = {
         track_color=TRACK_CYAN_HEX,
         scroll_thumb="rgba(15, 23, 42, 0.22)",
         scroll_thumb_hover="rgba(15, 23, 42, 0.38)",
-    ),
-    "dark": ThemePalette(
-        mode="dark",
-        mica_bg="#202020",
-        topbar_bg="rgba(32, 32, 32, 0.65)",
-        card_bg="rgba(255, 255, 255, 0.048)",
-        solid_card_bg="#252930",
-        subtle_bg="rgba(255, 255, 255, 0.032)",
-        seg_bg="rgba(255, 255, 255, 0.05)",
-        card_border="rgba(255, 255, 255, 0.08)",
-        strong_border="rgba(255, 255, 255, 0.18)",
-        text="#f3f5f7",
-        text_secondary="#cfd5dd",
-        caption="#9aa3af",
-        accent_ink="#3ee09b",
-        accent_soft="rgba(37, 230, 159, 0.18)",
-        canvas_bg="#1c1f24",
-        canvas_fg="#e5e9f0",
-        canvas_grid="#353c47",
-        warn_bg="rgba(245, 158, 11, 0.14)",
-        warn_border="rgba(245, 158, 11, 0.45)",
-        warn_text="#fcd34d",
-        log_bg="#181b20",
-        track_color=TRACK_CYAN_DARK_HEX,
-        scroll_thumb="rgba(255, 255, 255, 0.22)",
-        scroll_thumb_hover="rgba(255, 255, 255, 0.38)",
-    ),
-}
+    )
 
 
 def normalize_theme(theme: Any = None) -> str:
@@ -118,15 +145,15 @@ def normalize_theme(theme: Any = None) -> str:
 
 
 def current_palette(theme: Any = None) -> ThemePalette:
-    return PALETTES[normalize_theme(theme)]
+    return _make_palette(normalize_theme(theme))
 
 
 def root_qss(pal: ThemePalette) -> str:
-    hover_accent = ACCENT_HOVER_DARK if pal.mode == "dark" else ACCENT_HOVER_LIGHT
-    btn_bg = "rgba(255, 255, 255, 0.06)" if pal.mode == "dark" else "rgba(255, 255, 255, 0.88)"
-    btn_hover = "rgba(255, 255, 255, 0.11)" if pal.mode == "dark" else "rgba(241, 245, 249, 0.96)"
-    btn_pressed = "rgba(255, 255, 255, 0.04)" if pal.mode == "dark" else "rgba(226, 232, 240, 0.96)"
-    btn_border = "rgba(255, 255, 255, 0.11)" if pal.mode == "dark" else "rgba(15, 23, 42, 0.12)"
+    """Global WinUI 3 container and minimalist scrollbar styling.
+
+    Intentionally does NOT override PushButton / PrimaryPushButton / TogglePushButton
+    padding or radius so qfluentwidgets renders native WinUI 3 button chrome and icons.
+    """
     return f"""
     QSplitter, QSplitter::handle {{
         background-color: transparent;
@@ -164,48 +191,9 @@ def root_qss(pal: ThemePalette) -> str:
         color: {pal.text};
         background-color: transparent;
     }}
-    TitleLabel {{
+    TitleLabel, SubtitleLabel {{
         color: {pal.text};
         background-color: transparent;
-    }}
-    PushButton {{
-        background-color: {btn_bg};
-        color: {pal.text};
-        border: 1px solid {btn_border};
-        border-radius: 6px;
-        padding: 4px 10px;
-    }}
-    PushButton:hover {{
-        background-color: {btn_hover};
-    }}
-    PushButton:pressed {{
-        background-color: {btn_pressed};
-    }}
-    PushButton:disabled {{
-        color: {pal.caption};
-        background-color: {pal.subtle_bg};
-    }}
-    PrimaryPushButton {{
-        background-color: {ACCENT_HEX};
-        color: {ACCENT_TEXT_HEX};
-        border: 1px solid {ACCENT_HEX};
-        border-radius: 6px;
-        padding: 4px 12px;
-        font-weight: 600;
-    }}
-    PrimaryPushButton:hover {{
-        background-color: {hover_accent};
-        border: 1px solid {hover_accent};
-        color: {ACCENT_TEXT_HEX};
-    }}
-    PrimaryPushButton:pressed {{
-        background-color: {ACCENT_HOVER_LIGHT};
-        color: {ACCENT_TEXT_HEX};
-    }}
-    PrimaryPushButton:disabled {{
-        background-color: {pal.seg_bg};
-        color: {pal.caption};
-        border: 1px solid {pal.card_border};
     }}
     /* Minimalist WinUI 3 Scrollbars (Vertical & Horizontal) */
     QScrollBar:vertical {{
@@ -261,70 +249,19 @@ def card_qss(pal: ThemePalette, *, highlight_border: str | None = None) -> str:
 
 
 def segment_button_qss(pal: ThemePalette) -> str:
-    hover_accent = ACCENT_HOVER_DARK if pal.mode == "dark" else ACCENT_HOVER_LIGHT
-    return f"""
-    TogglePushButton {{
-        min-height: 28px;
-        padding: 3px 10px;
-        background-color: {pal.seg_bg};
-        color: {pal.text_secondary};
-        border: 1px solid {pal.card_border};
-        border-radius: 6px;
-        font-weight: 600;
-    }}
-    TogglePushButton:hover {{
-        color: {pal.text};
-        background-color: {pal.subtle_bg};
-    }}
-    TogglePushButton:checked {{
-        background-color: {ACCENT_HEX};
-        color: {ACCENT_TEXT_HEX};
-        border: 1px solid {ACCENT_HEX};
-    }}
-    TogglePushButton:checked:hover {{
-        background-color: {hover_accent};
-        color: {ACCENT_TEXT_HEX};
-        border: 1px solid {hover_accent};
-    }}
-    """
+    return ""
 
 
 def apply_toggle_accent(buttons: Iterable[Any], pal: ThemePalette | None = None) -> None:
-    """Explicitly style checked vs unchecked TogglePushButtons so accent highlight is never lost."""
-    p = pal or current_palette()
-    hover_accent = ACCENT_HOVER_DARK if p.mode == "dark" else ACCENT_HOVER_LIGHT
-    checked_css = (
-        f"TogglePushButton {{ min-height: 28px; padding: 3px 10px; border-radius: 6px; font-weight: 700; "
-        f"background-color: {ACCENT_HEX}; color: {ACCENT_TEXT_HEX}; border: 1px solid {ACCENT_HEX}; }}"
-        f"TogglePushButton:hover {{ background-color: {hover_accent}; color: {ACCENT_TEXT_HEX}; }}"
-    )
-    unchecked_css = (
-        f"TogglePushButton {{ min-height: 28px; padding: 3px 10px; border-radius: 6px; font-weight: 600; "
-        f"background-color: {p.seg_bg}; color: {p.text_secondary}; border: 1px solid {p.card_border}; }}"
-        f"TogglePushButton:hover {{ color: {p.text}; background-color: {p.subtle_bg}; }}"
-    )
+    """Clear custom QSS so native qfluentwidgets TogglePushButton uses the live WinUI 3 accent color."""
     for btn in buttons:
-        btn.setStyleSheet(checked_css if btn.isChecked() else unchecked_css)
+        if btn.styleSheet():
+            btn.setStyleSheet("")
+        btn.update()
 
 
 def primary_accent_qss() -> str:
-    return f"""
-    PrimaryPushButton {{
-        background-color: {ACCENT_HEX};
-        color: {ACCENT_TEXT_HEX};
-        border: 1px solid {ACCENT_HEX};
-        border-radius: 6px;
-        font-weight: 600;
-    }}
-    PrimaryPushButton:hover {{
-        background-color: {ACCENT_HOVER_LIGHT};
-        color: {ACCENT_TEXT_HEX};
-    }}
-    PrimaryPushButton:pressed {{
-        background-color: {ACCENT_HOVER_LIGHT};
-        color: {ACCENT_TEXT_HEX};
-    }}
-    """
+    return ""
 
 
 def pill_badge_qss(pal: ThemePalette, *, kind: str = "accent") -> str:
