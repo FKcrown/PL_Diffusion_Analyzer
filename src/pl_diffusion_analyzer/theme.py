@@ -13,7 +13,8 @@ from typing import Any, Iterable
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor
-from qfluentwidgets import InfoBar, InfoBarPosition, isDarkTheme
+from PySide6.QtWidgets import QGridLayout, QHeaderView, QLabel, QToolButton, QVBoxLayout, QWidget
+from qfluentwidgets import ColorDialog, InfoBar, InfoBarPosition, isDarkTheme
 
 
 ACCENT_HEX = "#25e69f"
@@ -274,3 +275,99 @@ def pill_badge_qss(pal: ThemePalette, *, kind: str = "accent") -> str:
         f"background-color: {pal.seg_bg}; color: {pal.caption};"
         "padding: 1px 7px; border-radius: 9px; font-weight: 600; font-size: 11px;"
     )
+
+
+def install_safe_column_resize(table: Any, min_widths: list[int]) -> None:
+    """Allow interactive header column resizing while keeping every column readable inside the viewport."""
+    hdr = table.horizontalHeader()
+    hdr.setMinimumSectionSize(min(min_widths) if min_widths else 32)
+    guard = [False]
+
+    def _on_resized(idx: int, old_size: int, new_size: int) -> None:
+        if guard[0] or idx < 0 or idx >= len(min_widths):
+            return
+        avail = table.viewport().width()
+        if avail <= 40:
+            return
+        guard[0] = True
+        try:
+            n = min(table.columnCount(), len(min_widths))
+            clamped = max(min_widths[idx], new_size)
+            left_sum = sum(table.columnWidth(c) for c in range(idx))
+            right_min = sum(min_widths[c] for c in range(idx + 1, n))
+            max_allowed = max(min_widths[idx], avail - left_sum - right_min)
+            if clamped > max_allowed:
+                clamped = max_allowed
+            if clamped != new_size:
+                table.setColumnWidth(idx, clamped)
+            total = sum(table.columnWidth(c) for c in range(n))
+            overflow = total - avail
+            if overflow > 0:
+                for c in range(n - 1, idx, -1):
+                    if overflow <= 0:
+                        break
+                    cur_w = table.columnWidth(c)
+                    can_shrink = max(0, cur_w - min_widths[c])
+                    take = min(overflow, can_shrink)
+                    if take > 0:
+                        table.setColumnWidth(c, cur_w - take)
+                        overflow -= take
+        finally:
+            guard[0] = False
+
+    hdr.sectionResized.connect(_on_resized)
+
+
+MATPLOTLIB_PRESET_COLORS: tuple[tuple[str, str], ...] = (
+    ("#1f77b4", "Matplotlib Blue"),
+    ("#ff7f0e", "Matplotlib Orange"),
+    ("#2ca02c", "Matplotlib Green"),
+    ("#d62728", "Matplotlib Red"),
+    ("#9467bd", "Matplotlib Purple"),
+    ("#8c564b", "Matplotlib Brown"),
+    ("#e377c2", "Matplotlib Pink"),
+    ("#7f7f7f", "Matplotlib Gray"),
+    ("#bcbd22", "Matplotlib Olive"),
+    ("#17becf", "Matplotlib Cyan"),
+    ("#e64b35", "Nature Coral"),
+    ("#00a087", "Nature Teal"),
+    ("#3c5488", "Nature Navy"),
+    ("#f39b7f", "Nature Salmon"),
+    ("#25e69f", "Emerald Accent"),
+)
+
+
+class PresetColorDialog(ColorDialog):
+    """WinUI 3 ColorDialog enhanced with a 3x5 Matplotlib/Nature preset swatch grid."""
+
+    def __init__(self, color: QColor | str, title: str, parent: Any = None, enableAlpha: bool = False) -> None:
+        super().__init__(color, title, parent=parent, enableAlpha=enableAlpha)
+        swatch_box = QWidget(self.scrollWidget)
+        swatch_box.setGeometry(196, 424, 192, 124)
+        lay = QVBoxLayout(swatch_box)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(5)
+
+        lbl = QLabel("预设色板", swatch_box)
+        pal = current_palette(None)
+        lbl.setStyleSheet(f"color: {pal.caption}; font-size: 11px; background: transparent;")
+        lay.addWidget(lbl)
+
+        grid = QGridLayout()
+        grid.setContentsMargins(0, 0, 0, 0)
+        grid.setHorizontalSpacing(6)
+        grid.setVerticalSpacing(6)
+        border_hover = "#ffffff" if isDarkTheme() else "#111827"
+        for idx, (hx, name) in enumerate(MATPLOTLIB_PRESET_COLORS):
+            btn = QToolButton(swatch_box)
+            btn.setFixedSize(32, 26)
+            btn.setCursor(Qt.PointingHandCursor)
+            btn.setToolTip(f"{name} ({hx})")
+            btn.setStyleSheet(
+                f"QToolButton {{ background-color: {hx}; border: 1px solid rgba(128,128,128,0.35); border-radius: 5px; }}"
+                f"QToolButton:hover {{ border: 2px solid {border_hover}; }}"
+            )
+            btn.clicked.connect(lambda _=False, c=hx: self.setColor(QColor(c)))
+            grid.addWidget(btn, idx // 5, idx % 5)
+        lay.addLayout(grid)
+        lay.addStretch(1)

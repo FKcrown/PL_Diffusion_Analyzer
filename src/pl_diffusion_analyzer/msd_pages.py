@@ -77,7 +77,7 @@ from .msd import (
     sample_display_name,
     style_for_series,
 )
-from .theme import apply_toggle_accent, card_qss, current_palette, show_toast
+from .theme import PresetColorDialog, apply_toggle_accent, card_qss, current_palette, install_safe_column_resize, show_toast
 
 
 def _symbol_glyph(marker: str, hollow: bool) -> str:
@@ -152,6 +152,7 @@ class ExportResultsPage(QWidget):
         self.table.setColumnWidth(3, 66)
         self.table.setColumnWidth(4, 74)
         hdr.setStretchLastSection(True)
+        install_safe_column_resize(self.table, [44, 88, 140, 56, 64])
         l_lay.addWidget(self.table, 1)
 
         bot = QHBoxLayout()
@@ -634,7 +635,7 @@ class _CurveStyleDialog(MessageBoxBase):
             cbtn.setStyleSheet(f"PushButton {{ background-color: {color}; color: #ffffff; border: none; border-radius: 5px; font-weight: 600; }}")
 
             def _pick(_=False, holder=color_holder, btn=cbtn, name=sample_display_name(p)):
-                cdlg = ColorDialog(QColor(holder[0]), f"选择 {name} 颜色", parent=self.window(), enableAlpha=False)
+                cdlg = PresetColorDialog(QColor(holder[0]), f"选择 {name} 颜色", parent=self.window(), enableAlpha=False)
                 if cdlg.exec():
                     cname = cdlg.color.name()
                     holder[0] = cname
@@ -777,7 +778,7 @@ class _IntervalCard(QFrame):
         )
 
     def _pick_color(self) -> None:
-        cdlg = ColorDialog(QColor(self._color_hex), "选择区间颜色", parent=self.window(), enableAlpha=False)
+        cdlg = PresetColorDialog(QColor(self._color_hex), "选择区间颜色", parent=self.window(), enableAlpha=False)
         if cdlg.exec():
             self._color_hex = cdlg.color.name()
             self._apply_color_btn()
@@ -987,6 +988,7 @@ class MsdAnalysisPage(QWidget):
         self.fit_queue_table.setColumnWidth(1, 200)
         self.fit_queue_table.setColumnWidth(2, 68)
         fq_hdr.setStretchLastSection(True)
+        install_safe_column_resize(self.fit_queue_table, [32, 120, 58])
         self.fit_queue_table.setMinimumHeight(80)
         m_lay.addWidget(self.fit_queue_table, 1)
 
@@ -1277,6 +1279,7 @@ class MsdAnalysisPage(QWidget):
         for ci, cw in enumerate((80, 100, 92, 58, 106, 92, 68, 104)):
             self.fit_table.setColumnWidth(ci, cw)
         ft_hdr.setStretchLastSection(True)
+        install_safe_column_resize(self.fit_table, [56, 70, 70, 46, 74, 68, 50, 74])
         self.fit_table.setMinimumHeight(110)
         r_lay.addWidget(self.fit_table, 1)
         center_vsplit.addWidget(res_card)
@@ -1717,7 +1720,7 @@ class MsdAnalysisPage(QWidget):
             return
         idx = self._paths.index(target)
         cur_color, marker, hollow = style_for_series(idx, self._palette_key(), self._symbol_key(), self._style_overrides.get(target))
-        cdlg = ColorDialog(QColor(cur_color), f"选择 {sample_display_name(target)} 颜色", parent=self.window(), enableAlpha=False)
+        cdlg = PresetColorDialog(QColor(cur_color), f"选择 {sample_display_name(target)} 颜色", parent=self.window(), enableAlpha=False)
         if cdlg.exec():
             self._style_overrides[target] = (cdlg.color.name(), marker, hollow)
             self._refresh_all_views()

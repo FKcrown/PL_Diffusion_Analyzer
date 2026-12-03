@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import os
 from typing import Callable
 
 from PySide6.QtCore import QEvent, QPoint, QRect, QRectF, QSettings, Qt, QTimer
-from PySide6.QtGui import QColor, QKeyEvent, QPainter, QPainterPath, QPen
+from PySide6.QtGui import QColor, QCursor, QKeyEvent, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QVBoxLayout, QWidget
 from qfluentwidgets import BodyLabel, CaptionLabel, PrimaryPushButton, PushButton, StrongBodyLabel, qconfig
 
@@ -168,9 +169,9 @@ class SpotlightTourOverlay(QWidget):
         self._prev_btn.setEnabled(self._index > 0)
         self._next_btn.setText("完成引导" if self._index == len(self._steps) - 1 else "下一步")
         self._popover.adjustSize()
-        QTimer.singleShot(240, self._position_current_step)
+        QTimer.singleShot(240, lambda: self._position_current_step(move_cursor=True))
 
-    def _position_current_step(self) -> None:
+    def _position_current_step(self, *, move_cursor: bool = False) -> None:
         if not self.isVisible() or not self._steps:
             return
         self._sync_geometry()
@@ -232,6 +233,10 @@ class SpotlightTourOverlay(QWidget):
             y = max(16, min(self.height() - pop_h - 16, y))
         self._popover.move(x, y)
         self.update()
+        if move_cursor:
+            plat = os.environ.get("QT_QPA_PLATFORM", "").strip().lower()
+            if plat not in ("offscreen", "minimal") and os.environ.get("PL_DIFFUSION_PACKAGE_SMOKE") != "1":
+                QCursor.setPos(self._next_btn.mapToGlobal(self._next_btn.rect().center()))
 
     def paintEvent(self, event) -> None:  # noqa: N802
         painter = QPainter(self)

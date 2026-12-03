@@ -75,6 +75,7 @@ from .theme import (
     card_qss,
     current_palette,
     get_accent_hex,
+    install_safe_column_resize,
     pill_badge_qss,
     show_toast,
 )
@@ -709,18 +710,13 @@ class PreviewExportPage(QWidget):
         center_vsplit.setSizes([470, 290])
         splitter.addWidget(center_vsplit)
 
-        # ==================== RIGHT INSPECTOR: INLINE OBLIQUE + PREVIEW + EXPORT ====================
-        right_scroll = ScrollArea()
-        right_scroll.setWidgetResizable(True)
-        right_scroll.setFrameShape(QFrame.NoFrame)
-        right_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        right_scroll.setMinimumWidth(340)
-        right_scroll.setMaximumWidth(460)
-
-        right_inner = QWidget()
-        right_inner.setObjectName("transparentHost")
-        right_layout = QVBoxLayout(right_inner)
-        right_layout.setContentsMargins(6, 0, 2, 0)
+        # ==================== RIGHT INSPECTOR: FULL-HEIGHT STACKED PREVIEW/OBLIQUE + EXPORT ====================
+        right_col = QWidget()
+        right_col.setObjectName("transparentHost")
+        right_col.setMinimumWidth(340)
+        right_col.setMaximumWidth(460)
+        right_layout = QVBoxLayout(right_col)
+        right_layout.setContentsMargins(6, 0, 0, 0)
         right_layout.setSpacing(10)
 
         self.preview_ctrl_card = self._build_preview_ctrl_card()
@@ -731,12 +727,9 @@ class PreviewExportPage(QWidget):
         self.right_top_stack.addWidget(self.oblique_card)
         self.right_top_stack.setCurrentIndex(0)
         self.export_param_card = self._build_export_param_card()
-        right_layout.addWidget(self.right_top_stack)
-        right_layout.addWidget(self.export_param_card)
-        right_layout.addStretch(1)
-        right_scroll.setWidget(right_inner)
-        right_scroll.enableTransparentBackground()
-        splitter.addWidget(right_scroll)
+        right_layout.addWidget(self.right_top_stack, 0)
+        right_layout.addWidget(self.export_param_card, 1)
+        splitter.addWidget(right_col)
 
         splitter.setSizes([325, 650, 365])
         self.refresh_theme()
@@ -816,10 +809,11 @@ class PreviewExportPage(QWidget):
         hdr.setSectionResizeMode(QHeaderView.Interactive)
         hdr.setSectionResizeMode(0, QHeaderView.Fixed)
         self.queue_table.setColumnWidth(0, 34)
-        self.queue_table.setColumnWidth(1, 158)
+        self.queue_table.setColumnWidth(1, 148)
         self.queue_table.setColumnWidth(2, 46)
-        self.queue_table.setColumnWidth(3, 54)
+        self.queue_table.setColumnWidth(3, 62)
         hdr.setStretchLastSection(True)
+        install_safe_column_resize(self.queue_table, [34, 100, 44, 58])
         layout.addWidget(self.queue_table, 1)
 
         act_row = QHBoxLayout()
@@ -1148,7 +1142,7 @@ class PreviewExportPage(QWidget):
     def _build_preview_ctrl_card(self) -> SimpleCardWidget:
         card, layout = self._make_card("二维预览设置")
         form = QFormLayout()
-        form.setSpacing(6)
+        form.setSpacing(5)
         self.bin_pix_spin = SpinBox()
         self.bin_pix_spin.setRange(1, 128)
         self.bin_pix_spin.setValue(10)
@@ -1213,7 +1207,7 @@ class PreviewExportPage(QWidget):
     def _build_export_param_card(self) -> SimpleCardWidget:
         card, layout = self._make_card("批量导出参数")
         form = QFormLayout()
-        form.setSpacing(6)
+        form.setSpacing(5)
         self.pixel_um_spin = DoubleSpinBox()
         self.pixel_um_spin.setRange(0.0001, 100.0)
         self.pixel_um_spin.setDecimals(4)
@@ -1302,6 +1296,7 @@ class PreviewExportPage(QWidget):
         toast_layout.addWidget(self.toast_goto_btn)
         self.toast_bar.hide()
         layout.addWidget(self.toast_bar)
+        layout.addStretch(1)
 
         self.pixel_um_spin.valueChanged.connect(lambda _: self._redraw_profile())
         self.start_batch_btn.clicked.connect(self._start_batch_export)
