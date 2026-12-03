@@ -932,7 +932,6 @@ class PreviewExportPage(QWidget):
         self.time_next_btn.setIconSize(QSize(11, 11))
         self.time_next_btn.setToolTip("下一帧")
         self.scrubber_readout = CaptionLabel("- ns (Δt = 0.00 ns)")
-        self.scrubber_readout.setStyleSheet("font-family: 'Cascadia Mono', Consolas, monospace;")
         self.scrubber_readout.setMinimumWidth(165)
         self.scrubber_readout.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
         s_layout.addWidget(self.time_prev_btn)
@@ -942,7 +941,6 @@ class PreviewExportPage(QWidget):
         layout.addWidget(scrub_box)
 
         self.matrix_spec_lbl = CaptionLabel("矩阵规格：-")
-        self.matrix_spec_lbl.setStyleSheet("font-family: 'Cascadia Mono', Consolas, monospace; font-size: 11px;")
         layout.addWidget(self.matrix_spec_lbl)
 
         self.cmap_combo.currentIndexChanged.connect(self._on_cmap_changed)
@@ -999,7 +997,6 @@ class PreviewExportPage(QWidget):
         layout.addWidget(self.profile_canvas, 1)
 
         self.profile_footer_lbl = CaptionLabel("光标 X = -，Y = - · 预览时刻 - ns · 强度 -")
-        self.profile_footer_lbl.setStyleSheet("font-family: 'Cascadia Mono', Consolas, monospace; font-size: 11px;")
         layout.addWidget(self.profile_footer_lbl)
 
         for key, btn in self.pdir_buttons.items():
@@ -1314,6 +1311,22 @@ class PreviewExportPage(QWidget):
         self.batch_banner.setStyleSheet(
             f"QFrame#batchBanner {{ background-color: {pal.subtle_bg}; border: 1px solid {get_accent_hex()}; border-radius: 7px; }}"
         )
+        # Preserve Cascadia Mono across all Light/Dark/Auto theme switches
+        mono_readout = QFont("Cascadia Mono", 9)
+        mono_readout.setStyleHint(QFont.Monospace)
+        mono_readout.setStyleStrategy(QFont.PreferAntialias)
+        mono_small = QFont("Cascadia Mono", 8)
+        mono_small.setStyleHint(QFont.Monospace)
+        mono_small.setStyleStrategy(QFont.PreferAntialias)
+        self.scrubber_readout.setFont(mono_readout)
+        self.scrubber_readout.setStyleSheet(
+            f"color: {pal.text_secondary}; font-family: 'Cascadia Mono', Consolas, monospace; font-size: 12px; background: transparent;"
+        )
+        for lbl in (self.matrix_spec_lbl, self.profile_footer_lbl):
+            lbl.setFont(mono_small)
+            lbl.setStyleSheet(
+                f"color: {pal.caption}; font-family: 'Cascadia Mono', Consolas, monospace; font-size: 11px; background: transparent;"
+            )
         self.image_canvas.refresh_theme()
         self.profile_canvas.refresh_theme()
 

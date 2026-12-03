@@ -11,3 +11,12 @@ outputs/
 Thumbs.db
 
 .build_tmp/
+.smoke_tmp/
+
+# Agent-specific notes & configs (never push to GitHub)
+agent.md
+AGENTS.md
+AGENTS.local.md
+CLAUDE.md
+.agents/
+.omo/
