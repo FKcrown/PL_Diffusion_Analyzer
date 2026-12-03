@@ -15,7 +15,7 @@ from matplotlib.colors import LinearSegmentedColormap
 from matplotlib.figure import Figure
 from mpl_toolkits.axes_grid1 import make_axes_locatable
 from PySide6.QtCore import QObject, QSize, Qt, QThread, QTimer, Signal, Slot
-from PySide6.QtGui import QFont, QIntValidator
+from PySide6.QtGui import QColor, QFont, QIcon, QIntValidator, QLinearGradient, QPainter, QPixmap
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QButtonGroup,
@@ -662,6 +662,7 @@ class PreviewExportPage(QWidget):
 
         splitter = QSplitter(Qt.Horizontal)
         splitter.setHandleWidth(6)
+        splitter.setChildrenCollapsible(False)
         root.addWidget(splitter)
 
         # ==================== LEFT COLUMN: DATA ASSETS & COLLAPSIBLE LOG ====================
@@ -674,14 +675,17 @@ class PreviewExportPage(QWidget):
 
         left_vsplit = QSplitter(Qt.Vertical)
         left_vsplit.setHandleWidth(6)
+        left_vsplit.setChildrenCollapsible(False)
         self.import_card = self._build_import_card()
+        self.import_card.setMinimumHeight(148)
         self.queue_card = self._build_queue_card()
+        self.queue_card.setMinimumHeight(200)
         self.log_drawer = self._build_collapsible_log_drawer()
         left_vsplit.addWidget(self.import_card)
         left_vsplit.addWidget(self.queue_card)
         left_vsplit.setStretchFactor(0, 0)
         left_vsplit.setStretchFactor(1, 1)
-        left_vsplit.setSizes([215, 440])
+        left_vsplit.setSizes([158, 500])
         left_layout.addWidget(left_vsplit, 1)
         left_layout.addWidget(self.log_drawer)
         splitter.addWidget(left_col)
@@ -689,9 +693,12 @@ class PreviewExportPage(QWidget):
         # ==================== CENTER STAGE (1fr): WIDE 2D HEATMAP + TIME SCRUBBER + 1D PROFILE ====================
         center_vsplit = QSplitter(Qt.Vertical)
         center_vsplit.setHandleWidth(6)
+        center_vsplit.setChildrenCollapsible(False)
         center_vsplit.setMinimumWidth(420)
         self.heatmap_card = self._build_heatmap_card()
+        self.heatmap_card.setMinimumHeight(260)
         self.profile_card = self._build_profile_card()
+        self.profile_card.setMinimumHeight(190)
         center_vsplit.addWidget(self.heatmap_card)
         center_vsplit.addWidget(self.profile_card)
         center_vsplit.setStretchFactor(0, 3)
@@ -768,7 +775,7 @@ class PreviewExportPage(QWidget):
         p_layout.setContentsMargins(9, 7, 9, 7)
         p_layout.setSpacing(5)
         p_top = QHBoxLayout()
-        self.save_asc_chk = CheckBox("额外另存兼容版 ASC")
+        self.save_asc_chk = CheckBox("额外另存 ASC")
         self.save_asc_chk.setChecked(False)
         self.sdt_settings_btn = PushButton("SDT 设置")
         self.sdt_settings_btn.setIcon(FluentIcon.SETTING)
@@ -856,8 +863,25 @@ class PreviewExportPage(QWidget):
         self.track_status_pill = CaptionLabel("逐帧追峰")
         self.track_status_pill.hide()
         self.cmap_combo = ComboBox()
-        self.cmap_combo.addItems(["Emerald", "Viridis", "Inferno"])
-        self.cmap_combo.setFixedWidth(104)
+        for cname, stops in (
+            ("Emerald", ("#061411", "#0c6e54", "#25e69f", "#d8fff0")),
+            ("Viridis", ("#440154", "#31688e", "#35b779", "#fde725")),
+            ("Inferno", ("#000004", "#781c6d", "#ed6925", "#fcffa4")),
+        ):
+            pm = QPixmap(16, 12)
+            pm.fill(Qt.transparent)
+            pt = QPainter(pm)
+            pt.setRenderHint(QPainter.Antialiasing)
+            grad = QLinearGradient(0, 0, 16, 0)
+            for idx_s, hx in enumerate(stops):
+                grad.setColorAt(idx_s / (len(stops) - 1), QColor(hx))
+            pt.setPen(Qt.NoPen)
+            pt.setBrush(grad)
+            pt.drawRoundedRect(0, 1, 16, 10, 3, 3)
+            pt.end()
+            self.cmap_combo.addItem(cname, icon=QIcon(pm))
+        self.cmap_combo.setIconSize(QSize(16, 12))
+        self.cmap_combo.setFixedWidth(122)
         self.peak_time_btn = PushButton("峰值时刻")
         self.peak_time_btn.setIcon(FluentIcon.HISTORY)
         self.peak_pos_btn = PushButton("峰值位置")
@@ -942,8 +966,9 @@ class PreviewExportPage(QWidget):
             card._header_row.insertWidget(card._header_row.count() - 1, btn)  # type: ignore[attr-defined]
         self.pdir_buttons["y"].setChecked(True)
 
-        self.open_oblique_btn = PushButton("斜线设置")
+        self.open_oblique_btn = TogglePushButton("斜线设置")
         self.open_oblique_btn.setIcon(FluentIcon.EDIT)
+        self._seg_buttons.append(self.open_oblique_btn)
         self.profile_track_peak_chk = CheckBox("逐帧追峰")
         self.profile_track_peak_chk.setChecked(True)
         self.profile_track_peak_chk.setToolTip("X / Y / 斜向剖面均自动追踪每个时间点的峰值亮度位置，抵消光斑漂移。")
@@ -969,7 +994,7 @@ class PreviewExportPage(QWidget):
 
     def _build_inline_oblique_card(self) -> SimpleCardWidget:
         card, layout = self._make_card("斜线剖面设置", highlight_border=OBLIQUE_CORAL_HEX)
-        self.hide_oblique_btn = PushButton("隐藏面板")
+        self.hide_oblique_btn = PushButton("返回预览")
         card._header_row.addWidget(self.hide_oblique_btn)  # type: ignore[attr-defined]
 
         # Segment vs Infinite Line Toggle
@@ -1088,7 +1113,7 @@ class PreviewExportPage(QWidget):
 
         card.hide()
 
-        self.hide_oblique_btn.clicked.connect(card.hide)
+        self.hide_oblique_btn.clicked.connect(lambda: self._set_oblique_panel_visible(False))
         self.btn_lmode_seg.clicked.connect(lambda: self._set_line_mode("segment"))
         self.btn_lmode_inf.clicked.connect(lambda: self._set_line_mode("infinite"))
         for sp in (self.lx1_spin, self.ly1_spin, self.lx2_spin, self.ly2_spin):
@@ -1345,17 +1370,17 @@ class PreviewExportPage(QWidget):
     def _on_save_asc_toggled(self) -> None:
         self.save_converted_asc = self.save_asc_chk.isChecked()
         self.sdt_policy_label.setText(
-            "当前策略：SDT 内存直通处理，并额外另存一份兼容版 ASC。"
+            "当前策略：SDT 内存直通处理，并额外另存一份 ASC。"
             if self.save_converted_asc
             else "当前策略：SDT 内存直通解析，免生成中间 ASC。"
         )
 
     def _open_sdt_settings_dialog(self) -> None:
         dlg = MessageBoxBase(self.window())
-        dlg.viewLayout.addWidget(SubtitleLabel("SDT 导入与兼容版 ASC 设置", dlg))
+        dlg.viewLayout.addWidget(SubtitleLabel("SDT 导入与 ASC 设置", dlg))
         form = QFormLayout()
         form.setSpacing(8)
-        save_chk = CheckBox("导入 SDT 时额外另存兼容版 ASC 文件", dlg)
+        save_chk = CheckBox("导入 SDT 时额外另存 ASC 文件", dlg)
         save_chk.setChecked(self.save_converted_asc)
         form.addRow(save_chk)
         dir_edit = LineEdit(dlg)
@@ -1401,7 +1426,7 @@ class PreviewExportPage(QWidget):
         self._sdt_worker = worker
         worker.moveToThread(thread)
         thread.started.connect(worker.run)
-        worker.converted.connect(lambda src, dst: self.log(f"已另存兼容版 ASC：{src.name} -> {dst.name}"))
+        worker.converted.connect(lambda src, dst: self.log(f"已另存 ASC：{src.name} -> {dst.name}"))
         worker.log.connect(self.log)
         worker.finished.connect(thread.quit)
         worker.finished.connect(worker.deleteLater)
@@ -1712,14 +1737,24 @@ class PreviewExportPage(QWidget):
         for k, b in self.edir_buttons.items():
             b.setChecked(k == direction)
         apply_toggle_accent(self._seg_buttons)
-        if direction == "line":
-            self.oblique_card.show()
-        self.track_status_pill.setVisible(direction == "line" and self.line_settings.track_time_peak)
+        if direction != "line" and self.oblique_card.isVisible():
+            self._set_oblique_panel_visible(False)
+        self.track_status_pill.setVisible(self.track_time_peak_chk.isChecked())
         self._update_cursor_readouts_and_draw()
 
+    def _set_oblique_panel_visible(self, show: bool) -> None:
+        self.oblique_card.setVisible(show)
+        self.preview_ctrl_card.setVisible(not show)
+        self.open_oblique_btn.blockSignals(True)
+        self.open_oblique_btn.setChecked(show)
+        self.open_oblique_btn.blockSignals(False)
+        apply_toggle_accent(self._seg_buttons)
+
     def _open_oblique_panel(self) -> None:
-        self._set_profile_direction("line")
-        self.oblique_card.show()
+        show = not self.oblique_card.isVisible()
+        if show and self._preview_dir != "line":
+            self._set_profile_direction("line")
+        self._set_oblique_panel_visible(show)
 
     def _set_line_mode(self, mode: str) -> None:
         self._line_mode = mode

@@ -115,6 +115,7 @@ class ExportResultsPage(QWidget):
         root.setContentsMargins(10, 8, 10, 12)
         splitter = QSplitter(Qt.Horizontal)
         splitter.setHandleWidth(6)
+        splitter.setChildrenCollapsible(False)
         root.addWidget(splitter)
 
         # Left card: CSV list
@@ -167,9 +168,11 @@ class ExportResultsPage(QWidget):
         # Right column: vertical splitter between Multi-Time Plot & CSV Matrix Preview
         right_vsplit = QSplitter(Qt.Vertical)
         right_vsplit.setHandleWidth(6)
+        right_vsplit.setChildrenCollapsible(False)
 
         pv_card, pv_lay = self._make_card("多时刻剖面预览与自定义显示")
         self.pv_card = pv_card
+        pv_card.setMinimumHeight(250)
         ctrl_frame = QFrame()
         ctrl_frame.setObjectName("subPanel")
         grid = QGridLayout(ctrl_frame)
@@ -220,6 +223,7 @@ class ExportResultsPage(QWidget):
 
         mat_card, mat_lay = self._make_card("CSV 数值抽样预览")
         self.mat_card = mat_card
+        mat_card.setMinimumHeight(165)
         mat_ctrl = QHBoxLayout()
         mat_ctrl.addWidget(CaptionLabel("起始行"))
         self.row_start_spin = SpinBox()
@@ -887,16 +891,19 @@ class MsdAnalysisPage(QWidget):
 
         splitter = QSplitter(Qt.Horizontal, self)
         splitter.setHandleWidth(6)
+        splitter.setChildrenCollapsible(False)
         root.addWidget(splitter, 1)
 
         # ---- Left Column: Vertical Splitter (Model/Queue + Origin Styling + Axis Scale) ----
         left_vsplit = QSplitter(Qt.Vertical, self)
         left_vsplit.setHandleWidth(6)
+        left_vsplit.setChildrenCollapsible(False)
         left_vsplit.setMinimumWidth(350)
 
         # Card 1: Origin Gaussian Model & Execution
         model_card = SimpleCardWidget(self)
         self.model_card = model_card
+        model_card.setMinimumHeight(225)
         self._cards.append(model_card)
         m_lay = QVBoxLayout(model_card)
         m_lay.setContentsMargins(11, 9, 11, 9)
@@ -1000,6 +1007,8 @@ class MsdAnalysisPage(QWidget):
 
         # Card 2: Origin Plot Style Presets
         style_card = SimpleCardWidget(self)
+        self.style_card = style_card
+        style_card.setMinimumHeight(150)
         self._cards.append(style_card)
         s_lay = QVBoxLayout(style_card)
         s_lay.setContentsMargins(11, 9, 11, 9)
@@ -1052,6 +1061,8 @@ class MsdAnalysisPage(QWidget):
 
         # Card 3: Axes & Viewport Range
         axis_card = SimpleCardWidget(self)
+        self.axis_card = axis_card
+        axis_card.setMinimumHeight(215)
         self._cards.append(axis_card)
         a_lay = QVBoxLayout(axis_card)
         a_lay.setContentsMargins(11, 9, 11, 9)
@@ -1145,10 +1156,12 @@ class MsdAnalysisPage(QWidget):
         # ---- Center Column: Vertical Splitter (MSD Chart + OLS Results Table) ----
         center_vsplit = QSplitter(Qt.Vertical, self)
         center_vsplit.setHandleWidth(6)
+        center_vsplit.setChildrenCollapsible(False)
         center_vsplit.setMinimumWidth(420)
 
         chart_card = SimpleCardWidget(self)
         self.chart_card = chart_card
+        chart_card.setMinimumHeight(260)
         self._cards.append(chart_card)
         ch_lay = QVBoxLayout(chart_card)
         ch_lay.setContentsMargins(12, 10, 12, 10)
@@ -1225,6 +1238,8 @@ class MsdAnalysisPage(QWidget):
 
         # Raw-Space OLS Results Table Card
         res_card = SimpleCardWidget(self)
+        self.res_card = res_card
+        res_card.setMinimumHeight(175)
         self._cards.append(res_card)
         r_lay = QVBoxLayout(res_card)
         r_lay.setContentsMargins(12, 10, 12, 10)

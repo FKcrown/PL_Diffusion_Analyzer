@@ -272,45 +272,63 @@ class MainWindow(MSFluentWindow):
 
         self.msd_page.sample_count_changed.connect(lambda n: self._update_nav_count(2, n))
 
-        # ---- 6-Step Interactive Spotlight Tour ----
+        # ---- 9-Step Interactive Spotlight Tour ----
         self.tour_overlay = SpotlightTourOverlay(
             self,
             [
                 TourStep(
                     0,
                     lambda: self.preview_page.import_card,
-                    "1. 原生 SDT 内存直通导入",
-                    "直接导入或拖入 .sdt 原始二进制文件（同时兼容历史 .asc），无需预先转换中间文件即可极速解析。",
+                    "1. 导入 .sdt / .asc 数据",
+                    "直接导入或拖入 .sdt 原始二进制文件（同时支持 .asc），默认内存直通极速解析，也可勾选额外另存 ASC。",
                 ),
                 TourStep(
                     0,
                     lambda: self.preview_page.queue_card,
-                    "2. 样品队列与静默预加载",
-                    "在队列中勾选批处理样品，单击任意行实时预览；浏览当前样品时，后台自动预加载其余文件的峰值热图。",
+                    "2. 批处理队列与静默预加载",
+                    "在队列中勾选待导出样品，单击任意行实时预览；浏览当前样品时，后台会自动预加载其余文件的峰值热图。",
                 ),
                 TourStep(
                     0,
                     lambda: self.preview_page.heatmap_card,
-                    "3. 二维空间热图与斜线追踪",
-                    "在二维热图上直接拖拽红色斜线端点，配合右侧“斜线与峰值追踪”内嵌卡片实时校核一维空间扩散剖面。",
+                    "3. 二维强度热图与时间轴",
+                    "点击画布定位光标、切换色图，拖动下方时间轴或点击“峰值时刻 / 峰值位置”快速校准空间与时间原点。",
+                ),
+                TourStep(
+                    0,
+                    lambda: self.preview_page.profile_card,
+                    "4. 一维剖面预览与逐帧追峰",
+                    "切换 X / Y / 斜向剖面，开启“逐帧追峰”自动抵消光斑漂移；点击“斜线设置”可在右侧切换斜向采样配置面板。",
                 ),
                 TourStep(
                     0,
                     lambda: self.preview_page.export_param_card,
-                    "4. 一键批量导出剖面 CSV",
-                    "设置空间标定与时间窗口后执行批量导出，生成的剖面 CSV 将自动流转至“结果”页。",
+                    "5. 批量导出空间剖面 CSV",
+                    "设置像素标定、时间步长与导出方向后执行批量导出，完成后可一键跳转到“结果”页核查。",
                 ),
                 TourStep(
                     1,
                     lambda: [self.export_results_page.left_card, self.export_results_page.pv_card],
-                    "5. 多时刻剖面核查与送入",
-                    "在此对比多个延时时刻的归一化/原始剖面曲线，可随时打开导出目录，确认质量后一键送入 MSD 扩散分析。",
+                    "6. 多时刻剖面核查与导出目录",
+                    "在此对比多个延时时刻的归一化/原始剖面曲线，可一键“打开导出目录”，确认质量后送入 MSD 分析。",
                 ),
                 TourStep(
                     2,
-                    lambda: [self.msd_page.model_card, self.msd_page.chart_card, self.msd_page.right_card],
-                    "6. 独立进程 Origin 拟合与出版级导出",
-                    "在独立子进程中执行 OriginPro 高斯拟合（支持暂停/停止，界面全程不卡顿），支持区间拖拽与对数坐标拟合。",
+                    lambda: self.msd_page.model_card,
+                    "7. Origin 高斯拟合与队列管理",
+                    "选择 GaussAmp / Gauss 模型并在独立子进程中执行拟合（支持暂停/停止，界面不卡顿）；右下角可随时增删或清空队列。",
+                ),
+                TourStep(
+                    2,
+                    lambda: [self.msd_page.axis_card, self.msd_page.chart_card],
+                    "8. 双对数坐标与交互式曲线",
+                    "一键切换“双对数”与“当前坐标”拟合（如幂律扩散指数 α）；在画布拖拽区间平移或调边界，左键胶囊显隐、右键改色。",
+                ),
+                TourStep(
+                    2,
+                    lambda: [self.msd_page.right_card, self.msd_page.res_card],
+                    "9. 区间管理与出版级导出",
+                    "在右侧自由增删线性拟合区间，下方实时汇总斜率、R² 与扩散系数 D，支持复制表格或批量导出 300/600 DPI 图件与散点 CSV。",
                 ),
             ],
             switch_tab=self.switch_page,
