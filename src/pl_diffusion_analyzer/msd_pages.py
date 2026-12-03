@@ -1,4 +1,4 @@
-"""Page 2 (Export Results) and Page 3 (Origin-Grade MSD Analysis) for PL Diffusion Analyzer v2.0."""
+"""Page 2 (Export Results) and Page 3 (Origin-Grade MSD Analysis) for PL Diffusion Analyzer."""
 
 from __future__ import annotations
 

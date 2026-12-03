@@ -1,4 +1,4 @@
-# PL Diffusion Analyzer v2.0
+# PL Diffusion Analyzer
 
 面向时间分辨光致发光显微成像（TRPL Microscopy）与载流子/激子扩散分析的现代化 Windows 桌面科研软件（PySide6 + QFluentWidgets）。
 

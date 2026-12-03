@@ -1,4 +1,4 @@
-"""WinUI 3 MSFluentWindow shell and entry point for PL Diffusion Analyzer v2.0."""
+"""WinUI 3 MSFluentWindow shell and entry point for PL Diffusion Analyzer."""
 
 from __future__ import annotations
 
@@ -52,7 +52,7 @@ from .theme import (
 )
 
 APP_NAME = "PL Diffusion Analyzer"
-APP_VERSION = "2.0"
+APP_VERSION = "1.0"
 
 
 def _asset_path(name: str) -> Path:
@@ -181,7 +181,7 @@ class SettingsPage(ScrollArea):
         self._cards.append(c_tour)
         lay.addWidget(c_tour)
 
-        ver_lbl = BodyLabel(f"{APP_NAME} v{APP_VERSION}", host)
+        ver_lbl = BodyLabel(APP_NAME, host)
         c_about = _SettingRowCard(
             FluentIcon.INFO,
             "关于软件",
@@ -214,11 +214,11 @@ class SettingsPage(ScrollArea):
 
 
 class MainWindow(MSFluentWindow):
-    """PL Diffusion Analyzer v2.0 authentic WinUI 3 MSFluentWindow workstation."""
+    """PL Diffusion Analyzer authentic WinUI 3 MSFluentWindow workstation."""
 
     def __init__(self) -> None:
         super().__init__()
-        self.setWindowTitle(f"{APP_NAME} v{APP_VERSION}")
+        self.setWindowTitle(APP_NAME)
         self.setWindowIcon(_load_app_icon())
         self.resize(1460, 890)
         self.setMinimumSize(1300, 760)

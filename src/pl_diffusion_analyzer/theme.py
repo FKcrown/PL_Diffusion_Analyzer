@@ -1,4 +1,4 @@
-"""Authentic WinUI 3 / Fluent Design 2 semantic theme system for PL Diffusion Analyzer v2.0.
+"""Authentic WinUI 3 / Fluent Design 2 semantic theme system for PL Diffusion Analyzer.
 
 Preserves qfluentwidgets native WinUI 3 button geometry (icons, padding, 5px radius,
 checked TogglePushButton accent highlight) while supporting dynamic accent presets,

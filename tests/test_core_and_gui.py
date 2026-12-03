@@ -1,4 +1,4 @@
-"""Core backend and offscreen Fluent GUI tests for PL Diffusion Analyzer v2.0."""
+"""Core backend and offscreen Fluent GUI tests for PL Diffusion Analyzer."""
 
 from __future__ import annotations
 

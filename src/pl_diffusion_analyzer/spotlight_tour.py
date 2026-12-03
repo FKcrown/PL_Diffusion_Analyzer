@@ -1,4 +1,4 @@
-"""Theme-aware interactive spotlight guided tour overlay for PL Diffusion Analyzer v2.0."""
+"""Theme-aware interactive spotlight guided tour overlay for PL Diffusion Analyzer."""
 
 from __future__ import annotations
 

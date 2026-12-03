@@ -1,4 +1,4 @@
-"""PyInstaller entry point and packaged smoke test for PL Diffusion Analyzer v2.0."""
+"""PyInstaller entry point and packaged smoke test for PL Diffusion Analyzer."""
 
 from __future__ import annotations
 

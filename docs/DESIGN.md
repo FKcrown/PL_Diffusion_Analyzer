@@ -1,4 +1,4 @@
-# PL Diffusion Analyzer v2.0 — 桌面端全面重构设计文档
+# PL Diffusion Analyzer — 桌面端全面重构设计文档
 
 > **定位**：面向时间分辨光致发光显微成像（TRPL Microscopy）与载流子/激子扩散分析的现代化 Windows 桌面科研工具。  
 > **技术栈**：Python 3.11 · PySide6 · QFluentWidgets · NumPy · Matplotlib · sdtfile · OriginPro (`originpro`) · PyInstaller 单文件便携版。  
