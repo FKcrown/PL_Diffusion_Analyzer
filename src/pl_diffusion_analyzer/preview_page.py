@@ -780,22 +780,10 @@ class PreviewExportPage(QWidget):
         p_layout.addWidget(self.sdt_policy_label)
         layout.addWidget(policy_box)
 
-        dir_row = QHBoxLayout()
-        dir_row.setSpacing(6)
-        self.choose_csv_dir_btn = PushButton("输出目录")
-        self.choose_csv_dir_btn.setFixedHeight(26)
-        self.open_csv_dir_btn = PushButton("打开目录")
-        self.open_csv_dir_btn.setFixedHeight(26)
-        dir_row.addWidget(self.choose_csv_dir_btn, 1)
-        dir_row.addWidget(self.open_csv_dir_btn, 1)
-        layout.addLayout(dir_row)
-
         self.import_files_btn.clicked.connect(self._import_files)
         self.import_dir_btn.clicked.connect(self._import_folder)
         self.save_asc_chk.stateChanged.connect(self._on_save_asc_toggled)
         self.sdt_settings_btn.clicked.connect(self._open_sdt_settings_dialog)
-        self.choose_csv_dir_btn.clicked.connect(self._choose_csv_dir)
-        self.open_csv_dir_btn.clicked.connect(self._open_csv_dir)
         return card
 
     def _build_queue_card(self) -> SimpleCardWidget:

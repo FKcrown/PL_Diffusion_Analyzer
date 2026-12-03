@@ -16,8 +16,8 @@ from typing import Callable
 import numpy as np
 from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg as FigureCanvas
 from matplotlib.figure import Figure
-from PySide6.QtCore import QObject, QProcess, QProcessEnvironment, Qt, QThread, Signal, Slot
-from PySide6.QtGui import QColor
+from PySide6.QtCore import QObject, QProcess, QProcessEnvironment, Qt, QThread, QUrl, Signal, Slot
+from PySide6.QtGui import QColor, QDesktopServices
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
@@ -108,6 +108,7 @@ class ExportResultsPage(QWidget):
         self._csv_paths: list[Path] = []
         self._cache: dict[Path, tuple[np.ndarray, np.ndarray, np.ndarray]] = {}
         self._active_path: Path | None = None
+        self._default_export_dir: Path | None = None
         self._cards: list[SimpleCardWidget] = []
 
         root = QHBoxLayout(self)
@@ -118,15 +119,19 @@ class ExportResultsPage(QWidget):
 
         # Left card: CSV list
         left_card, l_lay = self._make_card("本次生成的剖面 CSV 清单")
+        self.left_card = left_card
         top_bar = QHBoxLayout()
         self.import_csv_btn = PushButton("导入外部 CSV")
         self.import_csv_btn.setIcon(FluentIcon.FOLDER_ADD)
+        self.open_dir_btn = PushButton("打开导出目录")
+        self.open_dir_btn.setIcon(FluentIcon.FOLDER)
         self.back_btn = PushButton("返回预览与导出")
         self.back_btn.setIcon(FluentIcon.LEFT_ARROW)
         self.send_msd_btn = PrimaryPushButton("送入 MSD 分析 (0)")
         self.send_msd_btn.setIcon(FluentIcon.RIGHT_ARROW)
         self.send_msd_btn.setEnabled(False)
         top_bar.addWidget(self.import_csv_btn)
+        top_bar.addWidget(self.open_dir_btn)
         top_bar.addStretch(1)
         top_bar.addWidget(self.back_btn)
         top_bar.addWidget(self.send_msd_btn)
@@ -164,6 +169,7 @@ class ExportResultsPage(QWidget):
         right_vsplit.setHandleWidth(6)
 
         pv_card, pv_lay = self._make_card("多时刻剖面预览与自定义显示")
+        self.pv_card = pv_card
         ctrl_frame = QFrame()
         ctrl_frame.setObjectName("subPanel")
         grid = QGridLayout(ctrl_frame)
@@ -213,6 +219,7 @@ class ExportResultsPage(QWidget):
         right_vsplit.addWidget(pv_card)
 
         mat_card, mat_lay = self._make_card("CSV 数值抽样预览")
+        self.mat_card = mat_card
         mat_ctrl = QHBoxLayout()
         mat_ctrl.addWidget(CaptionLabel("起始行"))
         self.row_start_spin = SpinBox()
@@ -240,6 +247,7 @@ class ExportResultsPage(QWidget):
         splitter.setSizes([660, 620])
 
         self.import_csv_btn.clicked.connect(self._import_external)
+        self.open_dir_btn.clicked.connect(self._open_export_dir)
         self.back_btn.clicked.connect(self.back_requested.emit)
         self.send_msd_btn.clicked.connect(self._emit_selected)
         self.select_all_chk.stateChanged.connect(self._toggle_all)
@@ -271,6 +279,22 @@ class ExportResultsPage(QWidget):
         for c in self._cards:
             c.setStyleSheet(card_qss(pal))
         self._redraw()
+
+    def set_default_export_dir(self, folder: Path | None) -> None:
+        self._default_export_dir = Path(folder) if folder is not None else None
+
+    def _open_export_dir(self) -> None:
+        target_dir: Path | None = None
+        if self._active_path is not None and self._active_path.parent.exists():
+            target_dir = self._active_path.parent
+        elif self._csv_paths and self._csv_paths[0].parent.exists():
+            target_dir = self._csv_paths[0].parent
+        elif self._default_export_dir is not None and self._default_export_dir.exists():
+            target_dir = self._default_export_dir
+        if target_dir is None:
+            show_toast(self, "暂无导出目录", "请先执行批量导出或导入 CSV 文件。", level="info")
+            return
+        QDesktopServices.openUrl(QUrl.fromLocalFile(str(target_dir)))
 
     def set_exported_files(self, paths: list[Path], *, append: bool = False) -> None:
         if not append:
@@ -872,6 +896,7 @@ class MsdAnalysisPage(QWidget):
 
         # Card 1: Origin Gaussian Model & Execution
         model_card = SimpleCardWidget(self)
+        self.model_card = model_card
         self._cards.append(model_card)
         m_lay = QVBoxLayout(model_card)
         m_lay.setContentsMargins(11, 9, 11, 9)
@@ -954,6 +979,7 @@ class MsdAnalysisPage(QWidget):
 
         m_footer = QHBoxLayout()
         m_footer.setSpacing(4)
+        m_footer.addStretch(1)
         add_csv_btn = ToolButton(FluentIcon.ADD, model_card)
         add_csv_btn.setFixedSize(28, 28)
         add_csv_btn.setToolTip("添加剖面 CSV 文件")
@@ -969,7 +995,6 @@ class MsdAnalysisPage(QWidget):
         m_footer.addWidget(add_csv_btn)
         m_footer.addWidget(rem_csv_btn)
         m_footer.addWidget(clear_btn)
-        m_footer.addStretch(1)
         m_lay.addLayout(m_footer)
         left_vsplit.addWidget(model_card)
 
@@ -1123,6 +1148,7 @@ class MsdAnalysisPage(QWidget):
         center_vsplit.setMinimumWidth(420)
 
         chart_card = SimpleCardWidget(self)
+        self.chart_card = chart_card
         self._cards.append(chart_card)
         ch_lay = QVBoxLayout(chart_card)
         ch_lay.setContentsMargins(12, 10, 12, 10)
@@ -1235,6 +1261,7 @@ class MsdAnalysisPage(QWidget):
 
         # ---- Right Column: Modern Card-Based Interval Manager ----
         right_card = SimpleCardWidget(self)
+        self.right_card = right_card
         self._cards.append(right_card)
         right_card.setMinimumWidth(305)
         ri_lay = QVBoxLayout(right_card)

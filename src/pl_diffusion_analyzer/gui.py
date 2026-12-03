@@ -266,7 +266,9 @@ class MainWindow(MSFluentWindow):
         self.preview_page.goto_exports_requested.connect(lambda: self.switch_page(1))
 
         self.export_results_page.export_count_changed.connect(lambda n: self._update_nav_count(1, n))
+        self.export_results_page.back_requested.connect(lambda: self.switch_page(0))
         self.export_results_page.send_to_msd.connect(self._on_send_to_msd)
+        self.export_results_page.set_default_export_dir(self.preview_page.csv_directory)
 
         self.msd_page.sample_count_changed.connect(lambda n: self._update_nav_count(2, n))
 
@@ -300,13 +302,13 @@ class MainWindow(MSFluentWindow):
                 ),
                 TourStep(
                     1,
-                    lambda: self.export_results_page,
+                    lambda: [self.export_results_page.left_card, self.export_results_page.pv_card],
                     "5. 多时刻剖面核查与送入",
-                    "在此对比多个延时时刻的归一化/原始剖面曲线，确认质量后一键将勾选样品送入 MSD 扩散分析。",
+                    "在此对比多个延时时刻的归一化/原始剖面曲线，可随时打开导出目录，确认质量后一键送入 MSD 扩散分析。",
                 ),
                 TourStep(
                     2,
-                    lambda: self.msd_page,
+                    lambda: [self.msd_page.model_card, self.msd_page.chart_card, self.msd_page.right_card],
                     "6. 独立进程 Origin 拟合与出版级导出",
                     "在独立子进程中执行 OriginPro 高斯拟合（支持暂停/停止，界面全程不卡顿），支持区间拖拽与对数坐标拟合。",
                 ),
@@ -352,6 +354,7 @@ class MainWindow(MSFluentWindow):
             self._nav_badges[step_idx] = badge
 
     def _on_batch_exported(self, csv_paths: list[Path]) -> None:
+        self.export_results_page.set_default_export_dir(self.preview_page.csv_directory)
         self.export_results_page.add_csv_files(csv_paths)
         if not self._is_headless():
             InfoBar.success(

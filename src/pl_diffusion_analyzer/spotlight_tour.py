@@ -18,7 +18,7 @@ class TourStep:
     """One step in the cross-page spotlight guided tour."""
 
     tab_index: int
-    target_getter: Callable[[], QWidget | None]
+    target_getter: Callable[[], QWidget | list[QWidget] | None]
     title: str
     description: str
 
@@ -40,6 +40,7 @@ class SpotlightTourOverlay(QWidget):
         self._steps = steps
         self._switch_tab = switch_tab
         self._index = 0
+        self._hole_rects: list[QRect] = []
         self._hole_rect = QRect()
 
         self.setAttribute(Qt.WA_TransparentForMouseEvents, False)
@@ -167,37 +168,57 @@ class SpotlightTourOverlay(QWidget):
         self._prev_btn.setEnabled(self._index > 0)
         self._next_btn.setText("完成引导" if self._index == len(self._steps) - 1 else "下一步")
         self._popover.adjustSize()
-        QTimer.singleShot(180, self._position_current_step)
+        QTimer.singleShot(240, self._position_current_step)
 
     def _position_current_step(self) -> None:
         if not self.isVisible() or not self._steps:
             return
         self._sync_geometry()
         step = self._steps[self._index]
-        target = step.target_getter()
+        raw_target = step.target_getter()
+        targets: list[QWidget] = (
+            [w for w in raw_target if w is not None and w.isVisible()]
+            if isinstance(raw_target, (list, tuple))
+            else ([raw_target] if raw_target is not None and raw_target.isVisible() else [])
+        )
         bounds = self.rect().adjusted(6, 6, -6, -6)
         parent_win = self.parentWidget()
-        if target is not None and target.isVisible() and parent_win is not None:
-            # Avoid mid-slide animation offset when highlighting an entire stacked sub-page
-            stacked = getattr(parent_win, "stackedWidget", None)
-            if stacked is not None and target.parentWidget() is stacked:
-                top_left = stacked.mapTo(parent_win, QPoint(0, 0))
-                raw_rect = QRect(top_left, stacked.size()).adjusted(-2, -2, 2, 2)
-            else:
-                top_left = target.mapTo(parent_win, QPoint(0, 0))
-                raw_rect = QRect(top_left, target.size()).adjusted(-4, -4, 4, 4)
-            self._hole_rect = raw_rect.intersected(bounds)
-        else:
-            self._hole_rect = QRect(self.width() // 2 - 140, 80, 280, 80)
+        rects: list[QRect] = []
+        if targets and parent_win is not None:
+            for w in targets:
+                top_left = w.mapTo(parent_win, QPoint(0, 0))
+                r = QRect(top_left, w.size()).adjusted(-4, -4, 4, 4).intersected(bounds)
+                if r.width() > 8 and r.height() > 8:
+                    rects.append(r)
+        if not rects:
+            rects = [QRect(self.width() // 2 - 140, 80, 280, 80)]
+        self._hole_rects = rects
+        union = QRect(rects[0])
+        for r in rects[1:]:
+            union = union.united(r)
+        self._hole_rect = union
 
         pop_w = self._popover.width()
         pop_h = self._popover.sizeHint().height()
         self._popover.resize(pop_w, pop_h)
 
-        # If target spans most of the window, anchor popover cleanly at bottom-right
-        if self._hole_rect.width() > self.width() * 0.72 and self._hole_rect.height() > self.height() * 0.65:
-            x = self.width() - pop_w - 28
-            y = self.height() - pop_h - 28
+        # Smart popover placement: prefer non-overlapping corner/side
+        if len(rects) > 1 or (union.width() > self.width() * 0.72 and union.height() > self.height() * 0.65):
+            candidates = [
+                QPoint(self.width() - pop_w - 28, self.height() - pop_h - 28),
+                QPoint((self.width() - pop_w) // 2, self.height() - pop_h - 28),
+                QPoint(28, self.height() - pop_h - 28),
+                QPoint(self.width() - pop_w - 28, 28),
+            ]
+            best_pt = candidates[0]
+            best_overlap = 1 << 30
+            for pt in candidates:
+                pr = QRect(pt, self._popover.size())
+                ov = sum(pr.intersected(r).width() * pr.intersected(r).height() for r in rects if pr.intersects(r))
+                if ov < best_overlap:
+                    best_overlap = ov
+                    best_pt = pt
+            x, y = best_pt.x(), best_pt.y()
         else:
             x = self._hole_rect.right() + 16
             y = self._hole_rect.top()
@@ -217,13 +238,21 @@ class SpotlightTourOverlay(QWidget):
         painter.setRenderHint(QPainter.Antialiasing)
         outer = QPainterPath()
         outer.addRect(QRectF(self.rect()))
-        if not self._hole_rect.isNull():
-            hole = QPainterPath()
-            hole.addRoundedRect(QRectF(self._hole_rect), 10, 10)
-            masked = outer.subtracted(hole)
+        rects = self._hole_rects if self._hole_rects else ([self._hole_rect] if not self._hole_rect.isNull() else [])
+        if rects:
+            holes = QPainterPath()
+            for r in rects:
+                holes.addRoundedRect(QRectF(r), 10, 10)
+            masked = outer.subtracted(holes)
             painter.fillPath(masked, QColor(10, 15, 24, 162))
-            painter.setPen(QPen(QColor(get_accent_hex()), 2.5))
-            painter.drawRoundedRect(QRectF(self._hole_rect), 10, 10)
+            accent = QColor(get_accent_hex())
+            glow = QColor(accent)
+            glow.setAlpha(60)
+            for r in rects:
+                painter.setPen(QPen(glow, 6.0))
+                painter.drawRoundedRect(QRectF(r), 10, 10)
+                painter.setPen(QPen(accent, 2.2))
+                painter.drawRoundedRect(QRectF(r), 10, 10)
         else:
             painter.fillPath(outer, QColor(10, 15, 24, 162))
         painter.end()
