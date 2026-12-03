@@ -31,6 +31,7 @@ from PySide6.QtWidgets import (
     QScrollArea,
     QSizePolicy,
     QSplitter,
+    QStackedWidget,
     QTableWidgetItem,
     QVBoxLayout,
     QWidget,
@@ -58,6 +59,8 @@ from qfluentwidgets import (
     TextEdit,
     TogglePushButton,
     ToolButton,
+    ToolTipFilter,
+    ToolTipPosition,
     qconfig,
 )
 
@@ -677,7 +680,7 @@ class PreviewExportPage(QWidget):
         left_vsplit.setHandleWidth(6)
         left_vsplit.setChildrenCollapsible(False)
         self.import_card = self._build_import_card()
-        self.import_card.setMinimumHeight(148)
+        self.import_card.setMinimumHeight(176)
         self.queue_card = self._build_queue_card()
         self.queue_card.setMinimumHeight(200)
         self.log_drawer = self._build_collapsible_log_drawer()
@@ -685,7 +688,7 @@ class PreviewExportPage(QWidget):
         left_vsplit.addWidget(self.queue_card)
         left_vsplit.setStretchFactor(0, 0)
         left_vsplit.setStretchFactor(1, 1)
-        left_vsplit.setSizes([158, 500])
+        left_vsplit.setSizes([184, 476])
         left_layout.addWidget(left_vsplit, 1)
         left_layout.addWidget(self.log_drawer)
         splitter.addWidget(left_col)
@@ -720,11 +723,15 @@ class PreviewExportPage(QWidget):
         right_layout.setContentsMargins(6, 0, 2, 0)
         right_layout.setSpacing(10)
 
-        self.oblique_card = self._build_inline_oblique_card()
         self.preview_ctrl_card = self._build_preview_ctrl_card()
+        self.oblique_card = self._build_inline_oblique_card()
+        self.right_top_stack = QStackedWidget()
+        self.right_top_stack.setObjectName("transparentHost")
+        self.right_top_stack.addWidget(self.preview_ctrl_card)
+        self.right_top_stack.addWidget(self.oblique_card)
+        self.right_top_stack.setCurrentIndex(0)
         self.export_param_card = self._build_export_param_card()
-        right_layout.addWidget(self.oblique_card)
-        right_layout.addWidget(self.preview_ctrl_card)
+        right_layout.addWidget(self.right_top_stack)
         right_layout.addWidget(self.export_param_card)
         right_layout.addStretch(1)
         right_scroll.setWidget(right_inner)
@@ -804,12 +811,15 @@ class PreviewExportPage(QWidget):
         self.queue_table.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.queue_table.setSelectionMode(QAbstractItemView.ExtendedSelection)
         self.queue_table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        self.queue_table.verticalHeader().setVisible(False)
         hdr = self.queue_table.horizontalHeader()
+        hdr.setSectionResizeMode(QHeaderView.Interactive)
         hdr.setSectionResizeMode(0, QHeaderView.Fixed)
         self.queue_table.setColumnWidth(0, 34)
-        hdr.setSectionResizeMode(1, QHeaderView.Stretch)
-        hdr.setSectionResizeMode(2, QHeaderView.ResizeToContents)
-        hdr.setSectionResizeMode(3, QHeaderView.ResizeToContents)
+        self.queue_table.setColumnWidth(1, 158)
+        self.queue_table.setColumnWidth(2, 46)
+        self.queue_table.setColumnWidth(3, 54)
+        hdr.setStretchLastSection(True)
         layout.addWidget(self.queue_table, 1)
 
         act_row = QHBoxLayout()
@@ -957,9 +967,16 @@ class PreviewExportPage(QWidget):
         self.pdir_group = QButtonGroup(self)
         self.pdir_group.setExclusive(True)
         self.pdir_buttons: dict[str, TogglePushButton] = {}
+        pdir_tips = {
+            "x": "查看沿 X 方向（水平）的一维空间荧光强度剖面",
+            "y": "查看沿 Y 方向（竖直）的一维空间荧光强度剖面",
+            "line": "查看沿自定义斜线方向的一维空间荧光强度剖面，可在二维热图上直接拖拽红色端点",
+        }
         for key, text in (("x", "X 剖面"), ("y", "Y 剖面"), ("line", "斜向剖面")):
             btn = TogglePushButton(text)
             btn.setCheckable(True)
+            btn.setToolTip(pdir_tips[key])
+            btn.installEventFilter(ToolTipFilter(btn, showDelay=250, position=ToolTipPosition.TOP))
             self._seg_buttons.append(btn)
             self.pdir_group.addButton(btn)
             self.pdir_buttons[key] = btn
@@ -968,12 +985,18 @@ class PreviewExportPage(QWidget):
 
         self.open_oblique_btn = TogglePushButton("斜线设置")
         self.open_oblique_btn.setIcon(FluentIcon.EDIT)
+        self.open_oblique_btn.setToolTip("展开或收起右侧斜线剖面参数面板（支持线段/直线模式、采样线宽与导出方式）")
+        self.open_oblique_btn.installEventFilter(ToolTipFilter(self.open_oblique_btn, showDelay=250, position=ToolTipPosition.TOP))
+        self.open_oblique_btn.hide()
         self._seg_buttons.append(self.open_oblique_btn)
         self.profile_track_peak_chk = CheckBox("逐帧追峰")
         self.profile_track_peak_chk.setChecked(True)
-        self.profile_track_peak_chk.setToolTip("X / Y / 斜向剖面均自动追踪每个时间点的峰值亮度位置，抵消光斑漂移。")
+        self.profile_track_peak_chk.setToolTip("开启后，X / Y / 斜向剖面在预览与导出时均自动追踪每帧最亮像素位置，抵消载流子漂移")
+        self.profile_track_peak_chk.installEventFilter(ToolTipFilter(self.profile_track_peak_chk, showDelay=250, position=ToolTipPosition.TOP))
         self.show_env_chk = CheckBox("参考与包络")
         self.show_env_chk.setChecked(True)
+        self.show_env_chk.setToolTip("在剖面图中叠加峰值时刻参考曲线与高斯包络线，便于直观对比扩散展宽")
+        self.show_env_chk.installEventFilter(ToolTipFilter(self.show_env_chk, showDelay=250, position=ToolTipPosition.TOP))
         card._header_row.addWidget(self.open_oblique_btn)  # type: ignore[attr-defined]
         card._header_row.addWidget(self.profile_track_peak_chk)  # type: ignore[attr-defined]
         card._header_row.addWidget(self.show_env_chk)  # type: ignore[attr-defined]
@@ -1091,12 +1114,7 @@ class PreviewExportPage(QWidget):
         self.inf_panel.hide()
         layout.addWidget(self.inf_panel)
 
-        # Peak tracking + width + export mode
-        self.track_time_peak_chk = CheckBox("追踪每个时间点的峰值亮度位置")
-        self.track_time_peak_chk.setChecked(True)
-        self.track_time_peak_chk.setToolTip("逐帧寻峰并自动对齐采样位置（X / Y / 斜向线段与直线模式均生效）。")
-        layout.addWidget(self.track_time_peak_chk)
-
+        # Width + export mode (peak tracking is unified in the Profile Preview header)
         w_form = QFormLayout()
         self.line_width_spin = SpinBox()
         self.line_width_spin.setMinimumWidth(0)
@@ -1110,8 +1128,7 @@ class PreviewExportPage(QWidget):
         w_form.addRow("采样线宽 (px)", self.line_width_spin)
         w_form.addRow("导出方式", self.line_export_mode_combo)
         layout.addLayout(w_form)
-
-        card.hide()
+        layout.addStretch(1)
 
         self.hide_oblique_btn.clicked.connect(lambda: self._set_oblique_panel_visible(False))
         self.btn_lmode_seg.clicked.connect(lambda: self._set_line_mode("segment"))
@@ -1124,7 +1141,6 @@ class PreviewExportPage(QWidget):
         self.through_peak_chk.stateChanged.connect(lambda _: self._sync_line_from_inputs())
         self.fixed_len_chk.stateChanged.connect(self._on_fixed_len_toggled)
         self.fixed_len_spin.valueChanged.connect(lambda _: self._sync_line_from_inputs())
-        self.track_time_peak_chk.stateChanged.connect(lambda _: self._sync_line_from_inputs())
         self.line_width_spin.valueChanged.connect(lambda _: self._sync_line_from_inputs())
         self.line_export_mode_combo.currentIndexChanged.connect(lambda _: self._sync_line_from_inputs())
         return card
@@ -1487,7 +1503,7 @@ class PreviewExportPage(QWidget):
             profile_axis="y" if self._preview_dir == "y" else "x",
             pre_peak_points=int(self.pre_peak_spin.value()),
             line=self.line_settings if self._preview_dir == "line" else None,
-            track_time_peak=self.track_time_peak_chk.isChecked(),
+            track_time_peak=self.profile_track_peak_chk.isChecked(),
         )
 
     def _on_queue_selection_changed(self) -> None:
@@ -1737,21 +1753,21 @@ class PreviewExportPage(QWidget):
         for k, b in self.edir_buttons.items():
             b.setChecked(k == direction)
         apply_toggle_accent(self._seg_buttons)
-        if direction != "line" and self.oblique_card.isVisible():
+        self.open_oblique_btn.setVisible(direction == "line")
+        if direction != "line" and self.right_top_stack.currentIndex() == 1:
             self._set_oblique_panel_visible(False)
-        self.track_status_pill.setVisible(self.track_time_peak_chk.isChecked())
+        self.track_status_pill.setVisible(self.profile_track_peak_chk.isChecked())
         self._update_cursor_readouts_and_draw()
 
     def _set_oblique_panel_visible(self, show: bool) -> None:
-        self.oblique_card.setVisible(show)
-        self.preview_ctrl_card.setVisible(not show)
+        self.right_top_stack.setCurrentIndex(1 if show else 0)
         self.open_oblique_btn.blockSignals(True)
         self.open_oblique_btn.setChecked(show)
         self.open_oblique_btn.blockSignals(False)
         apply_toggle_accent(self._seg_buttons)
 
     def _open_oblique_panel(self) -> None:
-        show = not self.oblique_card.isVisible()
+        show = self.right_top_stack.currentIndex() != 1
         if show and self._preview_dir != "line":
             self._set_profile_direction("line")
         self._set_oblique_panel_visible(show)
@@ -1792,21 +1808,12 @@ class PreviewExportPage(QWidget):
         self._update_cursor_readouts_and_draw()
 
     def _on_profile_track_toggled(self) -> None:
-        checked = self.profile_track_peak_chk.isChecked()
-        if self.track_time_peak_chk.isChecked() != checked:
-            self.track_time_peak_chk.blockSignals(True)
-            self.track_time_peak_chk.setChecked(checked)
-            self.track_time_peak_chk.blockSignals(False)
         self._sync_line_from_inputs()
 
     def _sync_line_from_inputs(self) -> None:
         width_px = int(self.line_width_spin.value())
         full = self.line_export_mode_combo.currentIndex() == 1
-        track = self.track_time_peak_chk.isChecked()
-        if hasattr(self, "profile_track_peak_chk") and self.profile_track_peak_chk.isChecked() != track:
-            self.profile_track_peak_chk.blockSignals(True)
-            self.profile_track_peak_chk.setChecked(track)
-            self.profile_track_peak_chk.blockSignals(False)
+        track = self.profile_track_peak_chk.isChecked()
         self.track_status_pill.setVisible(track)
 
         if self._line_mode == "segment":
@@ -1850,7 +1857,7 @@ class PreviewExportPage(QWidget):
         if self._current_frame is None:
             return
         frame = self._current_frame
-        track = self.track_time_peak_chk.isChecked()
+        track = self.profile_track_peak_chk.isChecked()
         self.track_status_pill.setVisible(track)
 
         static_peak = (
@@ -1888,7 +1895,7 @@ class PreviewExportPage(QWidget):
         frame = self._current_frame
         px_um = float(self.pixel_um_spin.value())
         show_env = self.show_env_chk.isChecked()
-        track = self.track_time_peak_chk.isChecked()
+        track = self.profile_track_peak_chk.isChecked()
         static_peak = (
             (self._active_peak_frame.peak_x, self._active_peak_frame.peak_y)
             if self._active_peak_frame is not None

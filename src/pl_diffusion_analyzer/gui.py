@@ -316,7 +316,7 @@ class MainWindow(MSFluentWindow):
                     2,
                     lambda: self.msd_page.model_card,
                     "7. Origin 高斯拟合与队列管理",
-                    "选择 GaussAmp / Gauss 模型并在独立子进程中执行拟合（支持暂停/停止，界面不卡顿）；右下角可随时增删或清空队列。",
+                    "选择 GaussAmp / Gauss 模型并执行 OriginPro 高斯拟合（支持随时暂停或停止）；右下角可随时增删或清空样品队列。",
                 ),
                 TourStep(
                     2,
