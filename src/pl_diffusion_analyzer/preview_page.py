@@ -652,10 +652,11 @@ class PreviewExportPage(QWidget):
         self._seg_buttons: list[TogglePushButton] = []
 
         root = QHBoxLayout(self)
-        root.setContentsMargins(10, 8, 10, 8)
+        root.setContentsMargins(10, 8, 10, 12)
         root.setSpacing(0)
 
         splitter = QSplitter(Qt.Horizontal)
+        splitter.setHandleWidth(6)
         root.addWidget(splitter)
 
         # ==================== LEFT COLUMN: DATA ASSETS & COLLAPSIBLE LOG ====================
@@ -663,29 +664,35 @@ class PreviewExportPage(QWidget):
         left_col.setObjectName("transparentHost")
         left_col.setMinimumWidth(290)
         left_layout = QVBoxLayout(left_col)
-        left_layout.setContentsMargins(0, 0, 6, 0)
-        left_layout.setSpacing(10)
+        left_layout.setContentsMargins(0, 0, 4, 0)
+        left_layout.setSpacing(8)
 
+        left_vsplit = QSplitter(Qt.Vertical)
+        left_vsplit.setHandleWidth(6)
         self.import_card = self._build_import_card()
         self.queue_card = self._build_queue_card()
         self.log_drawer = self._build_collapsible_log_drawer()
-        left_layout.addWidget(self.import_card)
-        left_layout.addWidget(self.queue_card, 1)
+        left_vsplit.addWidget(self.import_card)
+        left_vsplit.addWidget(self.queue_card)
+        left_vsplit.setStretchFactor(0, 0)
+        left_vsplit.setStretchFactor(1, 1)
+        left_vsplit.setSizes([215, 440])
+        left_layout.addWidget(left_vsplit, 1)
         left_layout.addWidget(self.log_drawer)
         splitter.addWidget(left_col)
 
         # ==================== CENTER STAGE (1fr): WIDE 2D HEATMAP + TIME SCRUBBER + 1D PROFILE ====================
-        center_col = QWidget()
-        center_col.setMinimumWidth(440)
-        center_layout = QVBoxLayout(center_col)
-        center_layout.setContentsMargins(4, 0, 4, 0)
-        center_layout.setSpacing(10)
-
+        center_vsplit = QSplitter(Qt.Vertical)
+        center_vsplit.setHandleWidth(6)
+        center_vsplit.setMinimumWidth(420)
         self.heatmap_card = self._build_heatmap_card()
         self.profile_card = self._build_profile_card()
-        center_layout.addWidget(self.heatmap_card, 3)
-        center_layout.addWidget(self.profile_card, 2)
-        splitter.addWidget(center_col)
+        center_vsplit.addWidget(self.heatmap_card)
+        center_vsplit.addWidget(self.profile_card)
+        center_vsplit.setStretchFactor(0, 3)
+        center_vsplit.setStretchFactor(1, 2)
+        center_vsplit.setSizes([470, 290])
+        splitter.addWidget(center_vsplit)
 
         # ==================== RIGHT INSPECTOR: INLINE OBLIQUE + PREVIEW + EXPORT ====================
         right_scroll = ScrollArea()

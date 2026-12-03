@@ -160,6 +160,10 @@ def root_qss(pal: ThemePalette) -> str:
     QSplitter, QSplitter::handle {{
         background-color: transparent;
     }}
+    QSplitter::handle:hover {{
+        background-color: {pal.accent_soft};
+        border-radius: 3px;
+    }}
     QScrollArea, QScrollArea > QWidget, QScrollArea > QWidget > QWidget {{
         background-color: transparent;
         border: none;

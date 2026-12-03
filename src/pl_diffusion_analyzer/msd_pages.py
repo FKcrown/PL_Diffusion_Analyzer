@@ -58,6 +58,7 @@ from qfluentwidgets import (
     SubtitleLabel,
     TableWidget,
     TogglePushButton,
+    ToolButton,
     TransparentToolButton,
     qconfig,
 )
@@ -110,8 +111,9 @@ class ExportResultsPage(QWidget):
         self._cards: list[SimpleCardWidget] = []
 
         root = QHBoxLayout(self)
-        root.setContentsMargins(0, 0, 0, 0)
+        root.setContentsMargins(10, 8, 10, 12)
         splitter = QSplitter(Qt.Horizontal)
+        splitter.setHandleWidth(6)
         root.addWidget(splitter)
 
         # Left card: CSV list
@@ -157,11 +159,9 @@ class ExportResultsPage(QWidget):
         l_lay.addLayout(bot)
         splitter.addWidget(left_card)
 
-        # Right column: Presets + Custom View + Matrix Preview
-        right_col = QWidget()
-        r_lay = QVBoxLayout(right_col)
-        r_lay.setContentsMargins(6, 0, 0, 0)
-        r_lay.setSpacing(10)
+        # Right column: vertical splitter between Multi-Time Plot & CSV Matrix Preview
+        right_vsplit = QSplitter(Qt.Vertical)
+        right_vsplit.setHandleWidth(6)
 
         pv_card, pv_lay = self._make_card("多时刻剖面预览与自定义显示")
         ctrl_frame = QFrame()
@@ -208,9 +208,9 @@ class ExportResultsPage(QWidget):
         self.figure = Figure(figsize=(5.6, 3.0), constrained_layout=True)
         self.canvas = FigureCanvas(self.figure)
         self.canvas.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
-        self.canvas.setMinimumHeight(230)
+        self.canvas.setMinimumHeight(180)
         pv_lay.addWidget(self.canvas, 1)
-        r_lay.addWidget(pv_card, 3)
+        right_vsplit.addWidget(pv_card)
 
         mat_card, mat_lay = self._make_card("CSV 数值抽样预览")
         mat_ctrl = QHBoxLayout()
@@ -229,10 +229,14 @@ class ExportResultsPage(QWidget):
 
         self.matrix_table = TableWidget()
         self.matrix_table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        self.matrix_table.setMinimumHeight(90)
         mat_lay.addWidget(self.matrix_table, 1)
-        r_lay.addWidget(mat_card, 2)
+        right_vsplit.addWidget(mat_card)
+        right_vsplit.setStretchFactor(0, 3)
+        right_vsplit.setStretchFactor(1, 2)
+        right_vsplit.setSizes([450, 270])
 
-        splitter.addWidget(right_col)
+        splitter.addWidget(right_vsplit)
         splitter.setSizes([660, 620])
 
         self.import_csv_btn.clicked.connect(self._import_external)
@@ -848,35 +852,40 @@ class MsdAnalysisPage(QWidget):
 
     def _build_ui(self) -> None:
         root = QHBoxLayout(self)
-        root.setContentsMargins(10, 8, 10, 8)
-        root.setSpacing(10)
+        root.setContentsMargins(10, 8, 10, 12)
+        root.setSpacing(0)
 
         splitter = QSplitter(Qt.Horizontal, self)
-        splitter.setHandleWidth(5)
+        splitter.setHandleWidth(6)
         root.addWidget(splitter, 1)
 
-        # ---- Left Column: Model + Origin Styling + Axis Scale ----
-        left_scroll = ScrollArea(self)
-        left_scroll.setWidgetResizable(True)
-        left_scroll.setFrameShape(QFrame.NoFrame)
-        left_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        left_scroll.enableTransparentBackground()
-        left_scroll.setMinimumWidth(320)
-        left_scroll.setMaximumWidth(420)
-        left_host = QWidget()
-        left_host.setObjectName("transparentHost")
-        left_col = QVBoxLayout(left_host)
-        left_col.setContentsMargins(0, 0, 2, 0)
-        left_col.setSpacing(8)
-        left_scroll.setWidget(left_host)
+        # ---- Left Column: Vertical Splitter (Model/Queue + Origin Styling + Axis Scale) ----
+        left_vsplit = QSplitter(Qt.Vertical, self)
+        left_vsplit.setHandleWidth(6)
+        left_vsplit.setMinimumWidth(350)
 
         # Card 1: Origin Gaussian Model & Execution
         model_card = SimpleCardWidget(self)
         self._cards.append(model_card)
         m_lay = QVBoxLayout(model_card)
-        m_lay.setContentsMargins(10, 8, 10, 8)
+        m_lay.setContentsMargins(11, 9, 11, 9)
         m_lay.setSpacing(6)
-        m_lay.addWidget(StrongBodyLabel("Origin 高斯模型", model_card))
+
+        m_head = QHBoxLayout()
+        m_head.setSpacing(4)
+        m_head.addWidget(StrongBodyLabel("Origin 高斯模型", model_card))
+        m_head.addStretch(1)
+        add_csv_btn = ToolButton(FluentIcon.ADD, model_card)
+        add_csv_btn.setFixedSize(28, 28)
+        add_csv_btn.setToolTip("导入剖面 CSV")
+        add_csv_btn.clicked.connect(self._browse_csvs)
+        clear_btn = ToolButton(FluentIcon.REMOVE, model_card)
+        clear_btn.setFixedSize(28, 28)
+        clear_btn.setToolTip("清空样品队列")
+        clear_btn.clicked.connect(self.clear_samples)
+        m_head.addWidget(add_csv_btn)
+        m_head.addWidget(clear_btn)
+        m_lay.addLayout(m_head)
 
         seg_row = QHBoxLayout()
         seg_row.setSpacing(4)
@@ -935,18 +944,6 @@ class MsdAnalysisPage(QWidget):
         self.fit_progress_box.hide()
         m_lay.addWidget(self.fit_progress_box)
 
-        sample_btns = QHBoxLayout()
-        sample_btns.setSpacing(6)
-        add_csv_btn = PushButton("导入 CSV", model_card)
-        add_csv_btn.setMinimumWidth(0)
-        add_csv_btn.clicked.connect(self._browse_csvs)
-        clear_btn = PushButton("清空", model_card)
-        clear_btn.setMinimumWidth(0)
-        clear_btn.clicked.connect(self.clear_samples)
-        sample_btns.addWidget(add_csv_btn, 1)
-        sample_btns.addWidget(clear_btn)
-        m_lay.addLayout(sample_btns)
-
         self.fit_status_lbl = CaptionLabel("", model_card)
         self.fit_status_lbl.hide()
 
@@ -959,16 +956,15 @@ class MsdAnalysisPage(QWidget):
         self.fit_queue_table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeToContents)
         self.fit_queue_table.horizontalHeader().setSectionResizeMode(1, QHeaderView.Stretch)
         self.fit_queue_table.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeToContents)
-        self.fit_queue_table.setMinimumHeight(84)
-        self.fit_queue_table.setMaximumHeight(120)
-        m_lay.addWidget(self.fit_queue_table)
-        left_col.addWidget(model_card)
+        self.fit_queue_table.setMinimumHeight(80)
+        m_lay.addWidget(self.fit_queue_table, 1)
+        left_vsplit.addWidget(model_card)
 
         # Card 2: Origin Plot Style Presets
         style_card = SimpleCardWidget(self)
         self._cards.append(style_card)
         s_lay = QVBoxLayout(style_card)
-        s_lay.setContentsMargins(10, 8, 10, 8)
+        s_lay.setContentsMargins(11, 9, 11, 9)
         s_lay.setSpacing(6)
         s_lay.addWidget(StrongBodyLabel("Origin 绘图样式预设", style_card))
 
@@ -976,6 +972,7 @@ class MsdAnalysisPage(QWidget):
         s_form.setSpacing(5)
         self.palette_combo = ComboBox(style_card)
         self.palette_combo.setMinimumWidth(0)
+        self.palette_combo.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
         self._palette_keys = list(ORIGIN_PALETTES.keys())
         for k in self._palette_keys:
             self.palette_combo.addItem(ORIGIN_PALETTES[k][0])
@@ -984,6 +981,7 @@ class MsdAnalysisPage(QWidget):
 
         self.symbol_combo = ComboBox(style_card)
         self.symbol_combo.setMinimumWidth(0)
+        self.symbol_combo.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
         self._symbol_keys = list(ORIGIN_SYMBOL_SETS.keys())
         for k in self._symbol_keys:
             self.symbol_combo.addItem(ORIGIN_SYMBOL_SETS[k][0])
@@ -1012,19 +1010,22 @@ class MsdAnalysisPage(QWidget):
         dim_row.addWidget(CaptionLabel("步长", style_card))
         dim_row.addWidget(self.point_skip_spin, 1)
         s_lay.addLayout(dim_row)
-        left_col.addWidget(style_card)
+        left_vsplit.addWidget(style_card)
 
         # Card 3: Axes & Viewport Range
         axis_card = SimpleCardWidget(self)
         self._cards.append(axis_card)
         a_lay = QVBoxLayout(axis_card)
-        a_lay.setContentsMargins(10, 8, 10, 8)
+        a_lay.setContentsMargins(11, 9, 11, 9)
         a_lay.setSpacing(6)
         a_lay.addWidget(StrongBodyLabel("坐标与显示范围", axis_card))
 
         scale_row = QHBoxLayout()
         scale_row.setSpacing(4)
-        scale_row.addWidget(CaptionLabel("坐标轴", axis_card))
+        self.btn_loglog = TogglePushButton("双对数", axis_card)
+        self.btn_loglog.setMinimumWidth(0)
+        self.btn_loglog.setToolTip("一键切换双对数 / 双线性坐标")
+        self.btn_loglog.clicked.connect(self._preset_log_log)
         self.btn_x_scale = TogglePushButton("X: 线性", axis_card)
         self.btn_x_scale.setMinimumWidth(0)
         self.btn_x_scale.setToolTip("点击切换 X 轴线性 / 对数坐标")
@@ -1033,14 +1034,10 @@ class MsdAnalysisPage(QWidget):
         self.btn_y_scale.setMinimumWidth(0)
         self.btn_y_scale.setToolTip("点击切换 Y 轴线性 / 对数坐标")
         self.btn_y_scale.toggled.connect(self._on_scale_changed)
-        self.btn_loglog = PushButton("双对数", axis_card)
-        self.btn_loglog.setMinimumWidth(0)
-        self.btn_loglog.setToolTip("一键切换双对数 / 双线性坐标")
-        self.btn_loglog.clicked.connect(self._preset_log_log)
-        self._seg_btns.extend([self.btn_x_scale, self.btn_y_scale])
+        self._seg_btns.extend([self.btn_loglog, self.btn_x_scale, self.btn_y_scale])
+        scale_row.addWidget(self.btn_loglog, 2)
         scale_row.addWidget(self.btn_x_scale, 1)
         scale_row.addWidget(self.btn_y_scale, 1)
-        scale_row.addWidget(self.btn_loglog)
         a_lay.addLayout(scale_row)
 
         range_hdr = QHBoxLayout()
@@ -1101,14 +1098,16 @@ class MsdAnalysisPage(QWidget):
             fit_space_row.addWidget(b, 1)
         self.fit_space_group.idClicked.connect(self._on_fit_space_changed)
         a_lay.addLayout(fit_space_row)
-        left_col.addWidget(axis_card)
-        left_col.addStretch(1)
+        left_vsplit.addWidget(axis_card)
+        left_vsplit.setStretchFactor(0, 2)
+        left_vsplit.setStretchFactor(1, 0)
+        left_vsplit.setStretchFactor(2, 0)
+        left_vsplit.setSizes([340, 175, 240])
 
-        # ---- Center Column: Legend Pills + Warning Banner + MSD Canvas + OLS Results Table ----
-        center_host = QWidget(self)
-        center_col = QVBoxLayout(center_host)
-        center_col.setContentsMargins(0, 0, 0, 0)
-        center_col.setSpacing(10)
+        # ---- Center Column: Vertical Splitter (MSD Chart + OLS Results Table) ----
+        center_vsplit = QSplitter(Qt.Vertical, self)
+        center_vsplit.setHandleWidth(6)
+        center_vsplit.setMinimumWidth(420)
 
         chart_card = SimpleCardWidget(self)
         self._cards.append(chart_card)
@@ -1183,7 +1182,7 @@ class MsdAnalysisPage(QWidget):
         ch_lay.addWidget(self.canvas, 1)
 
         ch_lay.addWidget(CaptionLabel("交互提示：在区间内拖拽可整体平移，拖区间边界可调上下界；开启右侧“拖选新建”可在画布拉新区间；左键胶囊显隐，右键改色。", chart_card))
-        center_col.addWidget(chart_card, 3)
+        center_vsplit.addWidget(chart_card)
 
         # Raw-Space OLS Results Table Card
         res_card = SimpleCardWidget(self)
@@ -1214,14 +1213,17 @@ class MsdAnalysisPage(QWidget):
         self.fit_table.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.fit_table.verticalHeader().setVisible(False)
         self.fit_table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
-        self.fit_table.setMinimumHeight(140)
+        self.fit_table.setMinimumHeight(110)
         r_lay.addWidget(self.fit_table, 1)
-        center_col.addWidget(res_card, 2)
+        center_vsplit.addWidget(res_card)
+        center_vsplit.setStretchFactor(0, 3)
+        center_vsplit.setStretchFactor(1, 2)
+        center_vsplit.setSizes([470, 280])
 
         # ---- Right Column: Modern Card-Based Interval Manager ----
         right_card = SimpleCardWidget(self)
         self._cards.append(right_card)
-        right_card.setMinimumWidth(290)
+        right_card.setMinimumWidth(305)
         ri_lay = QVBoxLayout(right_card)
         ri_lay.setContentsMargins(12, 10, 12, 10)
         ri_lay.setSpacing(8)
@@ -1275,13 +1277,13 @@ class MsdAnalysisPage(QWidget):
         ri_footer.addWidget(clear_intv_btn)
         ri_lay.addLayout(ri_footer)
 
-        splitter.addWidget(left_scroll)
-        splitter.addWidget(center_host)
+        splitter.addWidget(left_vsplit)
+        splitter.addWidget(center_vsplit)
         splitter.addWidget(right_card)
         splitter.setStretchFactor(0, 0)
         splitter.setStretchFactor(1, 1)
         splitter.setStretchFactor(2, 0)
-        splitter.setSizes([325, 760, 295])
+        splitter.setSizes([370, 680, 315])
 
     # ---- Public API ----
 
@@ -1664,6 +1666,9 @@ class MsdAnalysisPage(QWidget):
         self._y_scale = "log" if self.btn_y_scale.isChecked() else "linear"
         self.btn_x_scale.setText("X: 对数" if self._x_scale == "log" else "X: 线性")
         self.btn_y_scale.setText("Y: 对数" if self._y_scale == "log" else "Y: 线性")
+        self.btn_loglog.blockSignals(True)
+        self.btn_loglog.setChecked(self._x_scale == "log" and self._y_scale == "log")
+        self.btn_loglog.blockSignals(False)
         self._log_warn_dismissed = False
         apply_toggle_accent(self._seg_btns)
         self._redraw_chart()
