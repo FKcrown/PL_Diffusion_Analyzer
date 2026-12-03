@@ -91,6 +91,23 @@ class LineProfile:
         total = np.nansum(values, axis=1)
         return np.divide(total, count, out=np.full_like(total, np.nan), where=count > 0)
 
+    def grid_for_frame(
+        self,
+        shape: tuple[int, ...],
+        static_peak: tuple[float, float],
+        frame_peak: tuple[float, float],
+        pixel_um: float,
+    ):
+        """Return ``(distance, across, xy)`` for one frame, shifting both segment & line modes when tracking."""
+        distance, across, base_xy = self.grid(shape, static_peak, pixel_um)
+        if not self.track_time_peak:
+            return distance, across, base_xy
+        shift = np.array(
+            [float(frame_peak[0]) - float(static_peak[0]), float(frame_peak[1]) - float(static_peak[1])],
+            dtype=float,
+        )
+        return distance, across, base_xy + shift
+
     def sample_frames(self, frames: np.ndarray, static_peak: tuple[int, int], pixel_um: float):
         """Sample a 3D frame stack ``(H, W, T)``, optionally tracking each frame's peak."""
         distance, across, base_xy = self.grid(frames.shape, static_peak, pixel_um)

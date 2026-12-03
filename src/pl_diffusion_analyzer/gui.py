@@ -110,7 +110,6 @@ class SettingsPage(ScrollArea):
         self._win = main_window
         self.setWidgetResizable(True)
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        self.enableTransparentBackground()
 
         host = QWidget(self)
         host.setObjectName("transparentHost")
@@ -195,6 +194,7 @@ class SettingsPage(ScrollArea):
         lay.addStretch(1)
 
         self.setWidget(host)
+        self.enableTransparentBackground()
 
     def _on_theme_changed(self, idx: int) -> None:
         self._win.set_theme_mode(["auto", "dark", "light"][idx] if 0 <= idx <= 2 else "auto")

@@ -47,6 +47,7 @@ class BatchConfig:
     profile_axis: str = "y"
     pre_peak_points: int = 6
     line: LineProfile | None = None
+    track_time_peak: bool = False
 
 
 @dataclass(frozen=True)
@@ -172,6 +173,7 @@ class BatchService:
             display_channel_offset=self.config.display_channel_offset,
             profile_axis=self.config.profile_axis,
             pre_peak_points=self.config.pre_peak_points,
+            track_time_peak=self.config.track_time_peak,
             **({"line": self.config.line} if self.config.line is not None else {}),
         )
 

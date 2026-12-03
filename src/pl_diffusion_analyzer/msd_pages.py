@@ -566,14 +566,18 @@ class _CurveStyleDialog(MessageBoxBase):
         self.viewLayout.addLayout(head_row)
         self.viewLayout.addWidget(CaptionLabel("为任意样品独立设置颜色、几何符号、空心样式及显隐状态", self))
 
+        pal = current_palette(qconfig.theme)
         scroll = ScrollArea(self)
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.NoFrame)
-        scroll.enableTransparentBackground()
         scroll.setMinimumWidth(480)
         scroll.setMaximumHeight(340)
         host = QWidget()
         host.setObjectName("transparentHost")
+        host.setStyleSheet(
+            f"QWidget#transparentHost {{ background: transparent; }}"
+            f"QFrame#subPanel {{ background-color: {pal.subtle_bg}; border: 1px solid {pal.card_border}; border-radius: 7px; }}"
+        )
         vlay = QVBoxLayout(host)
         vlay.setContentsMargins(0, 0, 4, 0)
         vlay.setSpacing(6)
@@ -628,6 +632,8 @@ class _CurveStyleDialog(MessageBoxBase):
 
         vlay.addStretch(1)
         scroll.setWidget(host)
+        scroll.enableTransparentBackground()
+        scroll.viewport().setStyleSheet("background: transparent;")
         self.viewLayout.addWidget(scroll)
 
         self.yesButton.setText("应用样式")
@@ -871,21 +877,7 @@ class MsdAnalysisPage(QWidget):
         m_lay.setContentsMargins(11, 9, 11, 9)
         m_lay.setSpacing(6)
 
-        m_head = QHBoxLayout()
-        m_head.setSpacing(4)
-        m_head.addWidget(StrongBodyLabel("Origin 高斯模型", model_card))
-        m_head.addStretch(1)
-        add_csv_btn = ToolButton(FluentIcon.ADD, model_card)
-        add_csv_btn.setFixedSize(28, 28)
-        add_csv_btn.setToolTip("导入剖面 CSV")
-        add_csv_btn.clicked.connect(self._browse_csvs)
-        clear_btn = ToolButton(FluentIcon.REMOVE, model_card)
-        clear_btn.setFixedSize(28, 28)
-        clear_btn.setToolTip("清空样品队列")
-        clear_btn.clicked.connect(self.clear_samples)
-        m_head.addWidget(add_csv_btn)
-        m_head.addWidget(clear_btn)
-        m_lay.addLayout(m_head)
+        m_lay.addWidget(StrongBodyLabel("Origin 高斯模型", model_card))
 
         seg_row = QHBoxLayout()
         seg_row.setSpacing(4)
@@ -951,13 +943,34 @@ class MsdAnalysisPage(QWidget):
         self.fit_queue_table.setColumnCount(3)
         self.fit_queue_table.setHorizontalHeaderLabels(["#", "拟合顺序", "状态"])
         self.fit_queue_table.setEditTriggers(QAbstractItemView.NoEditTriggers)
-        self.fit_queue_table.setSelectionMode(QAbstractItemView.NoSelection)
+        self.fit_queue_table.setSelectionBehavior(QAbstractItemView.SelectRows)
+        self.fit_queue_table.setSelectionMode(QAbstractItemView.ExtendedSelection)
         self.fit_queue_table.verticalHeader().setVisible(False)
         self.fit_queue_table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeToContents)
         self.fit_queue_table.horizontalHeader().setSectionResizeMode(1, QHeaderView.Stretch)
         self.fit_queue_table.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeToContents)
         self.fit_queue_table.setMinimumHeight(80)
         m_lay.addWidget(self.fit_queue_table, 1)
+
+        m_footer = QHBoxLayout()
+        m_footer.setSpacing(4)
+        add_csv_btn = ToolButton(FluentIcon.ADD, model_card)
+        add_csv_btn.setFixedSize(28, 28)
+        add_csv_btn.setToolTip("添加剖面 CSV 文件")
+        add_csv_btn.clicked.connect(self._browse_csvs)
+        rem_csv_btn = ToolButton(FluentIcon.REMOVE, model_card)
+        rem_csv_btn.setFixedSize(28, 28)
+        rem_csv_btn.setToolTip("移除选中的文件")
+        rem_csv_btn.clicked.connect(self._remove_selected_samples)
+        clear_btn = ToolButton(FluentIcon.BROOM, model_card)
+        clear_btn.setFixedSize(28, 28)
+        clear_btn.setToolTip("清空整个拟合队列")
+        clear_btn.clicked.connect(self.clear_samples)
+        m_footer.addWidget(add_csv_btn)
+        m_footer.addWidget(rem_csv_btn)
+        m_footer.addWidget(clear_btn)
+        m_footer.addStretch(1)
+        m_lay.addLayout(m_footer)
         left_vsplit.addWidget(model_card)
 
         # Card 2: Origin Plot Style Presets
@@ -1142,7 +1155,6 @@ class MsdAnalysisPage(QWidget):
         self.legend_scroll.setWidgetResizable(True)
         self.legend_scroll.setFrameShape(QFrame.NoFrame)
         self.legend_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        self.legend_scroll.enableTransparentBackground()
         self.legend_scroll.setFixedHeight(36)
         self.legend_host = QWidget()
         self.legend_host.setObjectName("transparentHost")
@@ -1151,6 +1163,7 @@ class MsdAnalysisPage(QWidget):
         self.legend_layout.setSpacing(6)
         self.legend_layout.addStretch(1)
         self.legend_scroll.setWidget(self.legend_host)
+        self.legend_scroll.enableTransparentBackground()
         ch_lay.addWidget(self.legend_scroll)
 
         # Dismissible Amber Log Non-Positive Points Hidden Banner
@@ -1259,7 +1272,6 @@ class MsdAnalysisPage(QWidget):
         self.interval_scroll.setWidgetResizable(True)
         self.interval_scroll.setFrameShape(QFrame.NoFrame)
         self.interval_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        self.interval_scroll.enableTransparentBackground()
         self.interval_container = QWidget()
         self.interval_container.setObjectName("transparentHost")
         self.interval_layout = QVBoxLayout(self.interval_container)
@@ -1267,6 +1279,7 @@ class MsdAnalysisPage(QWidget):
         self.interval_layout.setSpacing(8)
         self.interval_layout.addStretch(1)
         self.interval_scroll.setWidget(self.interval_container)
+        self.interval_scroll.enableTransparentBackground()
         ri_lay.addWidget(self.interval_scroll, 1)
 
         ri_footer = QHBoxLayout()
@@ -1303,6 +1316,26 @@ class MsdAnalysisPage(QWidget):
         self._refresh_all_views()
         if auto_fit and self._paths:
             self.run_origin_fit()
+
+    def _remove_selected_samples(self) -> None:
+        sel = self.fit_queue_table.selectionModel()
+        if sel is None:
+            return
+        rows = sorted({idx.row() for idx in sel.selectedRows()}, reverse=True)
+        if not rows:
+            show_toast(self, "未选中文件", "请先在拟合队列中点击选中要移除的样品。", level="info")
+            return
+        for r in rows:
+            if 0 <= r < len(self._paths):
+                p = self._paths.pop(r)
+                self._visible_paths.discard(p)
+                self._style_overrides.pop(p, None)
+                for key in [k for k in self._series_cache if k[0] == p]:
+                    self._series_cache.pop(key, None)
+                for key in [k for k in self._fit_status_map if k[0] == p]:
+                    self._fit_status_map.pop(key, None)
+        self.sample_count_changed.emit(len(self._paths))
+        self._refresh_all_views()
 
     def clear_samples(self) -> None:
         self._paths.clear()

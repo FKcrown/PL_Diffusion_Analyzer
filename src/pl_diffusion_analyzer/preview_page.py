@@ -345,6 +345,10 @@ class PlImageCanvas(FigureCanvas):
         else:
             self._render()
 
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        self._fast_meta = None
+
     def _render(self) -> None:
         if self._preview is None:
             return
@@ -377,7 +381,8 @@ class PlImageCanvas(FigureCanvas):
             self.draw_idle()
             return
 
-        self.figure.clear()
+        self.figure.clf()
+        self.figure.patch.set_alpha(1.0)
         self.figure.patch.set_facecolor(pal.canvas_bg)
         ax = self.figure.add_subplot(111)
         self.figure.subplots_adjust(left=0.08, right=0.88, top=0.89, bottom=0.13)
@@ -439,7 +444,7 @@ class PlImageCanvas(FigureCanvas):
         self._hline = hline
         self._title_obj = title_obj
         self._fast_meta = meta
-        self.draw_idle()
+        self.draw()
 
     def _on_press(self, event) -> None:
         if self._preview is None or self._ax is None or event.inaxes is not self._ax or event.button != 1:
@@ -699,14 +704,13 @@ class PreviewExportPage(QWidget):
         right_scroll.setWidgetResizable(True)
         right_scroll.setFrameShape(QFrame.NoFrame)
         right_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        right_scroll.enableTransparentBackground()
-        right_scroll.setMinimumWidth(310)
-        right_scroll.setMaximumWidth(400)
+        right_scroll.setMinimumWidth(340)
+        right_scroll.setMaximumWidth(460)
 
         right_inner = QWidget()
         right_inner.setObjectName("transparentHost")
         right_layout = QVBoxLayout(right_inner)
-        right_layout.setContentsMargins(6, 0, 0, 0)
+        right_layout.setContentsMargins(6, 0, 2, 0)
         right_layout.setSpacing(10)
 
         self.oblique_card = self._build_inline_oblique_card()
@@ -717,9 +721,10 @@ class PreviewExportPage(QWidget):
         right_layout.addWidget(self.export_param_card)
         right_layout.addStretch(1)
         right_scroll.setWidget(right_inner)
+        right_scroll.enableTransparentBackground()
         splitter.addWidget(right_scroll)
 
-        splitter.setSizes([335, 675, 350])
+        splitter.setSizes([325, 650, 365])
         self.refresh_theme()
         self.log("就绪")
 
@@ -951,9 +956,13 @@ class PreviewExportPage(QWidget):
 
         self.open_oblique_btn = PushButton("斜线设置")
         self.open_oblique_btn.setIcon(FluentIcon.EDIT)
-        self.show_env_chk = CheckBox("叠加参考与高斯包络")
+        self.profile_track_peak_chk = CheckBox("逐帧追峰")
+        self.profile_track_peak_chk.setChecked(True)
+        self.profile_track_peak_chk.setToolTip("X / Y / 斜向剖面均自动追踪每个时间点的峰值亮度位置，抵消光斑漂移。")
+        self.show_env_chk = CheckBox("参考与包络")
         self.show_env_chk.setChecked(True)
         card._header_row.addWidget(self.open_oblique_btn)  # type: ignore[attr-defined]
+        card._header_row.addWidget(self.profile_track_peak_chk)  # type: ignore[attr-defined]
         card._header_row.addWidget(self.show_env_chk)  # type: ignore[attr-defined]
 
         self.profile_canvas = Profile1DCanvas(chart_font=self._chart_font)
@@ -966,6 +975,7 @@ class PreviewExportPage(QWidget):
         for key, btn in self.pdir_buttons.items():
             btn.clicked.connect(lambda _=False, k=key: self._set_profile_direction(k))
         self.open_oblique_btn.clicked.connect(self._open_oblique_panel)
+        self.profile_track_peak_chk.stateChanged.connect(self._on_profile_track_toggled)
         self.show_env_chk.stateChanged.connect(lambda _: self._redraw_profile())
         return card
 
@@ -993,8 +1003,8 @@ class PreviewExportPage(QWidget):
         self.seg_panel = QFrame()
         self.seg_panel.setObjectName("subPanel")
         sg = QGridLayout(self.seg_panel)
-        sg.setContentsMargins(8, 8, 8, 8)
-        sg.setSpacing(6)
+        sg.setContentsMargins(6, 6, 6, 6)
+        sg.setSpacing(4)
         sg.addWidget(CaptionLabel("起点 P1"), 0, 1)
         sg.addWidget(CaptionLabel("终点 P2"), 0, 2)
         sg.addWidget(CaptionLabel("X"), 1, 0)
@@ -1005,6 +1015,7 @@ class PreviewExportPage(QWidget):
         self.ly2_spin = DoubleSpinBox()
         for sp, val in ((self.lx1_spin, 68.0), (self.ly1_spin, 80.0), (self.lx2_spin, 178.0), (self.ly2_spin, 180.0)):
             sp.setMinimumWidth(0)
+            sp.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
             sp.setRange(0.0, 2048.0)
             sp.setDecimals(1)
             sp.setValue(val)
@@ -1022,13 +1033,17 @@ class PreviewExportPage(QWidget):
         self.inf_panel = QFrame()
         self.inf_panel.setObjectName("subPanel")
         ig = QVBoxLayout(self.inf_panel)
-        ig.setContentsMargins(8, 8, 8, 8)
-        ig.setSpacing(6)
+        ig.setContentsMargins(6, 6, 6, 6)
+        ig.setSpacing(5)
         iform = QFormLayout()
         self.slope_edit = LineEdit()
+        self.slope_edit.setMinimumWidth(0)
+        self.slope_edit.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
         self.slope_edit.setText("1")
         self.slope_edit.setPlaceholderText("数值或 ∞")
         self.intercept_spin = DoubleSpinBox()
+        self.intercept_spin.setMinimumWidth(0)
+        self.intercept_spin.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
         self.intercept_spin.setRange(-10000.0, 10000.0)
         self.intercept_spin.setValue(0.0)
         iform.addRow("斜率 k", self.slope_edit)
@@ -1039,6 +1054,7 @@ class PreviewExportPage(QWidget):
         ang_row.setSpacing(4)
         for lbl_txt, s_val in (("0°", "0"), ("45°", "1"), ("-45°", "-1"), ("90°", "∞")):
             ab = PushButton(lbl_txt)
+            ab.setMinimumWidth(0)
             ab.setFixedHeight(24)
             ab.clicked.connect(lambda _=False, v=s_val: self._apply_slope_preset(v))
             ang_row.addWidget(ab)
@@ -1051,6 +1067,8 @@ class PreviewExportPage(QWidget):
         len_row = QHBoxLayout()
         self.fixed_len_chk = CheckBox("固定长度 (µm)")
         self.fixed_len_spin = DoubleSpinBox()
+        self.fixed_len_spin.setMinimumWidth(0)
+        self.fixed_len_spin.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
         self.fixed_len_spin.setRange(0.1, 100.0)
         self.fixed_len_spin.setValue(5.0)
         self.fixed_len_spin.setEnabled(False)
@@ -1063,16 +1081,18 @@ class PreviewExportPage(QWidget):
         # Peak tracking + width + export mode
         self.track_time_peak_chk = CheckBox("追踪每个时间点的峰值亮度位置")
         self.track_time_peak_chk.setChecked(True)
-        self.track_time_peak_chk.setToolTip("逐帧寻峰并自动对齐斜向采样线，抵消载流子漂移。")
+        self.track_time_peak_chk.setToolTip("逐帧寻峰并自动对齐采样位置（X / Y / 斜向线段与直线模式均生效）。")
         layout.addWidget(self.track_time_peak_chk)
 
         w_form = QFormLayout()
         self.line_width_spin = SpinBox()
         self.line_width_spin.setMinimumWidth(0)
+        self.line_width_spin.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
         self.line_width_spin.setRange(1, 64)
         self.line_width_spin.setValue(5)
         self.line_export_mode_combo = ComboBox()
         self.line_export_mode_combo.setMinimumWidth(0)
+        self.line_export_mode_combo.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
         self.line_export_mode_combo.addItems(["沿线平均值", "全量网格"])
         w_form.addRow("采样线宽 (px)", self.line_width_spin)
         w_form.addRow("导出方式", self.line_export_mode_combo)
@@ -1454,6 +1474,7 @@ class PreviewExportPage(QWidget):
             profile_axis="y" if self._preview_dir == "y" else "x",
             pre_peak_points=int(self.pre_peak_spin.value()),
             line=self.line_settings if self._preview_dir == "line" else None,
+            track_time_peak=self.track_time_peak_chk.isChecked(),
         )
 
     def _on_queue_selection_changed(self) -> None:
@@ -1747,11 +1768,23 @@ class PreviewExportPage(QWidget):
         )
         self._update_cursor_readouts_and_draw()
 
+    def _on_profile_track_toggled(self) -> None:
+        checked = self.profile_track_peak_chk.isChecked()
+        if self.track_time_peak_chk.isChecked() != checked:
+            self.track_time_peak_chk.blockSignals(True)
+            self.track_time_peak_chk.setChecked(checked)
+            self.track_time_peak_chk.blockSignals(False)
+        self._sync_line_from_inputs()
+
     def _sync_line_from_inputs(self) -> None:
         width_px = int(self.line_width_spin.value())
         full = self.line_export_mode_combo.currentIndex() == 1
         track = self.track_time_peak_chk.isChecked()
-        self.track_status_pill.setVisible(self._preview_dir == "line" and track)
+        if hasattr(self, "profile_track_peak_chk") and self.profile_track_peak_chk.isChecked() != track:
+            self.profile_track_peak_chk.blockSignals(True)
+            self.profile_track_peak_chk.setChecked(track)
+            self.profile_track_peak_chk.blockSignals(False)
+        self.track_status_pill.setVisible(track)
 
         if self._line_mode == "segment":
             pts = (
@@ -1794,20 +1827,28 @@ class PreviewExportPage(QWidget):
         if self._current_frame is None:
             return
         frame = self._current_frame
-        z = int(frame.image[self._cursor_y, self._cursor_x])
-        for ed, val in ((self.cursor_x_edit, str(self._cursor_x)), (self.cursor_y_edit, str(self._cursor_y)), (self.cursor_z_edit, str(z))):
+        track = self.track_time_peak_chk.isChecked()
+        self.track_status_pill.setVisible(track)
+
+        static_peak = (
+            (self._active_peak_frame.peak_x, self._active_peak_frame.peak_y)
+            if self._active_peak_frame is not None
+            else (frame.peak_x, frame.peak_y)
+        )
+        draw_x = frame.peak_x if (track and self._preview_dir in ("x", "y")) else self._cursor_x
+        draw_y = frame.peak_y if (track and self._preview_dir in ("x", "y")) else self._cursor_y
+        z = int(frame.image[draw_y, draw_x])
+        for ed, val in ((self.cursor_x_edit, str(draw_x)), (self.cursor_y_edit, str(draw_y)), (self.cursor_z_edit, str(z))):
             ed.blockSignals(True)
             ed.setText(val)
             ed.blockSignals(False)
 
         line_overlay = None
         if self._preview_dir == "line":
-            peak_ref = (frame.peak_x, frame.peak_y) if self.line_settings.track_time_peak else (
-                (self._active_peak_frame.peak_x, self._active_peak_frame.peak_y)
-                if self._active_peak_frame is not None else (frame.peak_x, frame.peak_y)
-            )
             try:
-                _, _, xy = self.line_settings.grid(frame.image.shape, peak_ref, float(self.pixel_um_spin.value()))
+                _, _, xy = self.line_settings.grid_for_frame(
+                    frame.image.shape, static_peak, (frame.peak_x, frame.peak_y), float(self.pixel_um_spin.value())
+                )
                 corners = xy[[0, 0, -1, -1], [0, -1, -1, 0]]
                 center = xy[[0, -1]].mean(axis=1)
                 tracked_pt = (frame.peak_x, frame.peak_y) if self.line_settings.track_time_peak else None
@@ -1815,7 +1856,7 @@ class PreviewExportPage(QWidget):
             except ValueError:
                 line_overlay = None
 
-        self.image_canvas.set_frame(frame, cursor_xy=(self._cursor_x, self._cursor_y), line_overlay=line_overlay)
+        self.image_canvas.set_frame(frame, cursor_xy=(draw_x, draw_y), line_overlay=line_overlay)
         self._redraw_profile()
 
     def _redraw_profile(self) -> None:
@@ -1824,18 +1865,23 @@ class PreviewExportPage(QWidget):
         frame = self._current_frame
         px_um = float(self.pixel_um_spin.value())
         show_env = self.show_env_chk.isChecked()
+        track = self.track_time_peak_chk.isChecked()
+        static_peak = (
+            (self._active_peak_frame.peak_x, self._active_peak_frame.peak_y)
+            if self._active_peak_frame is not None
+            else (frame.peak_x, frame.peak_y)
+        )
 
         if self._preview_dir == "line":
-            peak_ref = (frame.peak_x, frame.peak_y) if self.line_settings.track_time_peak else (
-                (self._active_peak_frame.peak_x, self._active_peak_frame.peak_y)
-                if self._active_peak_frame is not None else (frame.peak_x, frame.peak_y)
-            )
             try:
-                dist, _, xy = self.line_settings.grid(frame.image.shape, peak_ref, px_um)
+                dist, _, xy = self.line_settings.grid_for_frame(
+                    frame.image.shape, static_peak, (frame.peak_x, frame.peak_y), px_um
+                )
                 vals = self.line_settings.average(self.line_settings.sample(frame.image, xy))
                 ref_vals = None
                 if self._active_peak_frame is not None and self._active_peak_frame is not frame:
-                    ref_vals = self.line_settings.average(self.line_settings.sample(self._active_peak_frame.image, xy))
+                    _, _, base_xy = self.line_settings.grid(self._active_peak_frame.image.shape, static_peak, px_um)
+                    ref_vals = self.line_settings.average(self.line_settings.sample(self._active_peak_frame.image, base_xy))
             except ValueError as exc:
                 self.profile_canvas.clear_plot(str(exc))
                 return
@@ -1844,33 +1890,40 @@ class PreviewExportPage(QWidget):
                 title=f"斜向剖面 · {frame.selected_time_ns:.2f} ns",
                 xlabel="沿线距离 (µm)", is_oblique=True, ref_y=ref_vals, show_envelope=show_env,
             )
+            eff_x, eff_y = (frame.peak_x, frame.peak_y) if track else (self._cursor_x, self._cursor_y)
         elif self._preview_dir == "x":
+            eff_x = frame.peak_x if track else self._cursor_x
+            eff_y = frame.peak_y if track else self._cursor_y
+            ref_y_idx = static_peak[1] if track else self._cursor_y
             x_um = np.arange(frame.width_pixels, dtype=float) * px_um
-            vals = np.asarray(frame.image[self._cursor_y, :], dtype=float)
+            vals = np.asarray(frame.image[eff_y, :], dtype=float)
             ref_vals = (
-                np.asarray(self._active_peak_frame.image[self._cursor_y, :], dtype=float)
+                np.asarray(self._active_peak_frame.image[ref_y_idx, :], dtype=float)
                 if self._active_peak_frame is not None and self._active_peak_frame is not frame else None
             )
             sigma = self.profile_canvas.draw_profile(
-                x_um, vals, title=f"X 剖面 (Y={self._cursor_y}) · {frame.selected_time_ns:.2f} ns",
-                ref_y=ref_vals, show_envelope=show_env, cursor_um=self._cursor_x * px_um,
+                x_um, vals, title=f"X 剖面 (Y={eff_y}) · {frame.selected_time_ns:.2f} ns",
+                ref_y=ref_vals, show_envelope=show_env, cursor_um=eff_x * px_um,
             )
         else:
+            eff_x = frame.peak_x if track else self._cursor_x
+            eff_y = frame.peak_y if track else self._cursor_y
+            ref_x_idx = static_peak[0] if track else self._cursor_x
             x_um = np.arange(frame.height_pixels, dtype=float) * px_um
-            vals = np.asarray(frame.image[:, self._cursor_x], dtype=float)
+            vals = np.asarray(frame.image[:, eff_x], dtype=float)
             ref_vals = (
-                np.asarray(self._active_peak_frame.image[:, self._cursor_x], dtype=float)
+                np.asarray(self._active_peak_frame.image[:, ref_x_idx], dtype=float)
                 if self._active_peak_frame is not None and self._active_peak_frame is not frame else None
             )
             sigma = self.profile_canvas.draw_profile(
-                x_um, vals, title=f"Y 剖面 (X={self._cursor_x}) · {frame.selected_time_ns:.2f} ns",
-                ref_y=ref_vals, show_envelope=show_env, cursor_um=self._cursor_y * px_um,
+                x_um, vals, title=f"Y 剖面 (X={eff_x}) · {frame.selected_time_ns:.2f} ns",
+                ref_y=ref_vals, show_envelope=show_env, cursor_um=eff_y * px_um,
             )
 
-        z = int(frame.image[self._cursor_y, self._cursor_x])
+        z = int(frame.image[eff_y, eff_x])
         w_txt = f" · 估算高斯宽 w ≈ {sigma:.3f} µm (FWHM ≈ {sigma * 2.3548:.3f} µm)" if sigma else ""
         self.profile_footer_lbl.setText(
-            f"光标 X = {self._cursor_x}, Y = {self._cursor_y} · 预览时刻 {frame.selected_time_ns:.2f} ns · 强度 {z}{w_txt}"
+            f"光标 X = {eff_x}, Y = {eff_y} · 预览时刻 {frame.selected_time_ns:.2f} ns · 强度 {z}{w_txt}"
         )
 
     # -------------------- Batch & 2D Export --------------------

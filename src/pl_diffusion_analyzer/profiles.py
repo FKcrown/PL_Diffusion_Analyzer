@@ -65,6 +65,7 @@ def export_peak_x_profile_csv(
     profile_axis: str = "x",
     pre_peak_points: int = 6,
     line: LineProfile | None = None,
+    track_time_peak: bool = False,
 ) -> PeakXProfileExport:
     """Export X-axis spatially binned profiles after the brightest PL frame.
 
@@ -142,15 +143,31 @@ def export_peak_x_profile_csv(
     else:
         planes = _load_selected_planes(path, header, channels, dtype=dtype)
     spatial_planes = _spatial_window_sums(planes, spatial_radius, output_dtype=output_dtype)
-    peak_index = pre_peak_points if line is not None else 0
+    peak_index = pre_peak_points if pre_peak_points < spatial_planes.shape[2] else 0
     peak_y, peak_x = np.unravel_index(int(np.argmax(spatial_planes[:, :, peak_index])), header.shape[:2])
     if line is not None:
         distance, across, values = line.sample_frames(spatial_planes, (peak_x, peak_y), pixel_size_um)
         profile = values.reshape(-1, len(channels)) if line.full else line.average(values)
     elif profile_axis == "y":
-        profile = _drop_axis_endpoints(spatial_planes[:, peak_x, :])
+        if track_time_peak:
+            ny, _, nt = spatial_planes.shape
+            tracked = np.empty((ny, nt), dtype=spatial_planes.dtype)
+            for ti in range(nt):
+                _, fx = np.unravel_index(int(np.argmax(spatial_planes[:, :, ti])), header.shape[:2])
+                tracked[:, ti] = spatial_planes[:, fx, ti]
+            profile = _drop_axis_endpoints(tracked)
+        else:
+            profile = _drop_axis_endpoints(spatial_planes[:, peak_x, :])
     else:
-        profile = _drop_axis_endpoints(spatial_planes[peak_y, :, :])
+        if track_time_peak:
+            _, nx, nt = spatial_planes.shape
+            tracked = np.empty((nx, nt), dtype=spatial_planes.dtype)
+            for ti in range(nt):
+                fy, _ = np.unravel_index(int(np.argmax(spatial_planes[:, :, ti])), header.shape[:2])
+                tracked[:, ti] = spatial_planes[fy, :, ti]
+            profile = _drop_axis_endpoints(tracked)
+        else:
+            profile = _drop_axis_endpoints(spatial_planes[peak_y, :, :])
 
     offsets = tuple(float(int(index) * step_ns) for index in offsets_index)
     display_times = tuple(
