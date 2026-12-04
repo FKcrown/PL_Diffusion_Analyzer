@@ -864,7 +864,7 @@ class MsdAnalysisPage(QWidget):
         self._fit_job_dir: Path | None = None
         self._fit_pause_flag: Path | None = None
         self._fit_cancel_flag: Path | None = None
-        self._fit_stdout_buf: str = ""
+        self._fit_stdout_buf: bytearray = bytearray()
         self._fit_paused = False
         self._fit_total_files = 0
         self._fit_done_files = 0
@@ -1457,7 +1457,7 @@ class MsdAnalysisPage(QWidget):
         self._fit_paused = False
         self._fit_total_files = len(pending)
         self._fit_done_files = 0
-        self._fit_stdout_buf = ""
+        self._fit_stdout_buf = bytearray()
         self.overall_fit_lbl.setText(f"总进度：0 / {self._fit_total_files} 份样品")
         self.overall_fit_bar.setValue(0)
         self.current_fit_lbl.setText(f"当前样品：{sample_display_name(pending[0])} (正在启动独立 Origin 进程...)")
@@ -1491,6 +1491,8 @@ class MsdAnalysisPage(QWidget):
         self._fit_proc = proc
         env = QProcessEnvironment.systemEnvironment()
         env.insert("PYTHONUNBUFFERED", "1")
+        env.insert("PYTHONIOENCODING", "utf-8")
+        env.insert("PYTHONUTF8", "1")
         src_dir = str(Path(__file__).resolve().parent.parent)
         existing_pp = env.value("PYTHONPATH", "")
         if src_dir not in existing_pp:
@@ -1507,11 +1509,14 @@ class MsdAnalysisPage(QWidget):
     def _on_fit_proc_stdout(self) -> None:
         if self._fit_proc is None:
             return
-        chunk = bytes(self._fit_proc.readAllStandardOutput()).decode("utf-8", errors="replace")
-        self._fit_stdout_buf += chunk
-        while "\n" in self._fit_stdout_buf:
-            line, self._fit_stdout_buf = self._fit_stdout_buf.split("\n", 1)
-            line = line.strip()
+        raw = bytes(self._fit_proc.readAllStandardOutput())
+        if not raw:
+            return
+        self._fit_stdout_buf.extend(raw)
+        while b"\n" in self._fit_stdout_buf:
+            raw_line, rest = self._fit_stdout_buf.split(b"\n", 1)
+            self._fit_stdout_buf = bytearray(rest)
+            line = raw_line.decode("utf-8", errors="replace").strip()
             if not line or not line.startswith("{"):
                 continue
             try:

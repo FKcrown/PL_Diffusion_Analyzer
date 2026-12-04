@@ -16,7 +16,8 @@ from .msd import MsdSeries, fit_profiles
 
 
 def _emit(payload: dict) -> None:
-    sys.stdout.write(json.dumps(payload, ensure_ascii=False) + "\n")
+    # Always emit ASCII-escaped JSON so Windows ANSI/GBK stdout pipes never corrupt non-ASCII paths.
+    sys.stdout.write(json.dumps(payload, ensure_ascii=True) + "\n")
     sys.stdout.flush()
 
 
@@ -64,6 +65,11 @@ def run_job_file(job_path: Path) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
+    if hasattr(sys.stdout, "reconfigure"):
+        try:
+            sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+        except Exception:
+            pass
     args = argv if argv is not None else sys.argv[1:]
     if not args:
         sys.stderr.write("Usage: msd_worker <job.json>\n")

@@ -4,7 +4,7 @@ from .data_source import PlCube, SingleCubeCache, load_pl_cube, scan_supported_f
 from .line_profile import LineProfile
 from .msd import LinearFitInterval, LinearFitResult, MsdSeries, fit_linear_interval
 
-__version__ = "1.0.0"
+__version__ = "1.1.0"
 
 __all__ = [
     "LinearFitInterval",

@@ -7,7 +7,8 @@ param(
     [string]$PythonExe = "",
     [switch]$SkipTests,
     [switch]$SkipPackageSmoke,
-    [switch]$NoClean
+    [switch]$NoClean,
+    [switch]$DisableUpdateCheck
 )
 
 $ErrorActionPreference = "Stop"
@@ -29,6 +30,7 @@ $HiddenImports = @(
     "qframelesswindow",
     "sdtfile",
     "originpro",
+    "pl_diffusion_analyzer._build_flags",
     "pl_diffusion_analyzer.batch",
     "pl_diffusion_analyzer.data_source",
     "pl_diffusion_analyzer.gui",
@@ -41,7 +43,8 @@ $HiddenImports = @(
     "pl_diffusion_analyzer.reader",
     "pl_diffusion_analyzer.sdt_export",
     "pl_diffusion_analyzer.spotlight_tour",
-    "pl_diffusion_analyzer.theme"
+    "pl_diffusion_analyzer.theme",
+    "pl_diffusion_analyzer.updater"
 )
 
 $CollectDataPackages = @(
@@ -186,6 +189,14 @@ function Test-PackagedExe([string]$ExePath) {
     }
 }
 
+$BuildFlagsPath = Join-Path $RepoRoot "src\pl_diffusion_analyzer\_build_flags.py"
+$OriginalBuildFlags = $null
+if ($DisableUpdateCheck -and (Test-Path -LiteralPath $BuildFlagsPath)) {
+    $OriginalBuildFlags = Get-Content -LiteralPath $BuildFlagsPath -Raw
+    Set-Content -LiteralPath $BuildFlagsPath -Value "`"`"`"Build-time feature flags for PL Diffusion Analyzer.`"`"`"`r`n`r`nENABLE_UPDATE_CHECK = False`r`n" -Encoding UTF8
+}
+
+try {
 if (-not $SkipTests) {
     Invoke-Step "Running pytest test suite" {
         $env:QT_QPA_PLATFORM = "offscreen"
@@ -246,3 +257,9 @@ if ($Mode -in @("onedir", "both")) {
 
 Write-Host ""
 Write-Host "Build completed successfully." -ForegroundColor Green
+}
+finally {
+    if ($null -ne $OriginalBuildFlags) {
+        Set-Content -LiteralPath $BuildFlagsPath -Value $OriginalBuildFlags -NoNewline -Encoding UTF8
+    }
+}

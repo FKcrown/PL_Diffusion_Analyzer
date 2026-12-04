@@ -207,3 +207,65 @@ def test_main_window_v2_offscreen_workflow(qt_app, tmp_path: Path) -> None:
 
     win.close()
     qt_app.processEvents()
+
+
+def test_msd_worker_emit_chinese_path_ascii_safe(capsys) -> None:
+    import json
+    from pl_diffusion_analyzer.msd_worker import _emit
+
+    cn_path = Path("E:/实验数据/钙钛矿_样品1_剖面.csv")
+    _emit({"type": "progress", "path": str(cn_path), "done": 3, "total": 10})
+    captured = capsys.readouterr().out.strip()
+    assert captured.isascii()
+    decoded = json.loads(captured)
+    assert Path(decoded["path"]) == cn_path
+
+
+def test_updater_version_comparison() -> None:
+    from pl_diffusion_analyzer.updater import is_newer_version, parse_version
+
+    assert parse_version("v1.1.0") == (1, 1)
+    assert is_newer_version("v1.2.0", "1.1.0") is True
+    assert is_newer_version("v1.1", "1.1.0") is False
+    assert is_newer_version("v1.0.9", "1.1.0") is False
+
+
+def test_appearance_settings_persistence(qt_app) -> None:
+    from pl_diffusion_analyzer.gui import _app_settings, _load_saved_appearance
+    from pl_diffusion_analyzer.theme import ACCENT_PRESETS, get_accent_hex
+
+    settings = _app_settings()
+    orig_mode = settings.value("appearance/theme_mode")
+    orig_accent = settings.value("appearance/accent_hex")
+    orig_mat = settings.value("appearance/window_material")
+    try:
+        win = create_main_window()
+        target_accent = ACCENT_PRESETS[2][1]
+        win.set_theme_mode("dark")
+        win.set_accent_color(target_accent)
+        win.set_window_material(2)
+        win.close()
+        qt_app.processEvents()
+
+        mode, accent, material = _load_saved_appearance()
+        assert mode == "dark"
+        assert accent.lower() == target_accent.lower()
+        assert material == 2
+
+        win2 = create_main_window()
+        assert win2._theme_mode == "dark"
+        assert get_accent_hex().lower() == target_accent.lower()
+        assert win2._material_idx == 2
+        win2.close()
+        qt_app.processEvents()
+    finally:
+        for k, v in (
+            ("appearance/theme_mode", orig_mode),
+            ("appearance/accent_hex", orig_accent),
+            ("appearance/window_material", orig_mat),
+        ):
+            if v is None:
+                settings.remove(k)
+            else:
+                settings.setValue(k, v)
+

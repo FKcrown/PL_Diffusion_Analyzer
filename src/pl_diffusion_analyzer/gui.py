@@ -7,8 +7,8 @@ import os
 import sys
 from pathlib import Path
 
-from PySide6.QtCore import Qt, QTimer
-from PySide6.QtGui import QColor, QDragEnterEvent, QDropEvent, QFont, QIcon, QPainter, QPixmap
+from PySide6.QtCore import QSettings, Qt, QTimer, QUrl
+from PySide6.QtGui import QColor, QDesktopServices, QDragEnterEvent, QDropEvent, QFont, QIcon, QPainter, QPixmap
 from PySide6.QtWidgets import (
     QApplication,
     QHBoxLayout,
@@ -25,6 +25,7 @@ from qfluentwidgets import (
     InfoBar,
     InfoBarPosition,
     MSFluentWindow,
+    MessageBox,
     NavigationItemPosition,
     PushButton,
     ScrollArea,
@@ -50,9 +51,33 @@ from .theme import (
     root_qss,
     set_accent_hex,
 )
+from .updater import RELEASES_PAGE_URL, UPDATE_CHECK_ENABLED, UpdateCheckWorker
 
 APP_NAME = "PL Diffusion Analyzer"
-APP_VERSION = "1.0"
+APP_VERSION = "1.1.0"
+SETTINGS_ORG = "OptoCode"
+SETTINGS_APP = "PLDiffusionAnalyzer"
+
+
+def _app_settings() -> QSettings:
+    return QSettings(SETTINGS_ORG, SETTINGS_APP)
+
+
+def _load_saved_appearance() -> tuple[str, str, int]:
+    settings = _app_settings()
+    mode = str(settings.value("appearance/theme_mode", "auto") or "auto").strip().lower()
+    if mode not in ("auto", "dark", "light"):
+        mode = "auto"
+    accent = str(settings.value("appearance/accent_hex", ACCENT_PRESETS[0][1]) or ACCENT_PRESETS[0][1]).strip()
+    if not QColor(accent).isValid():
+        accent = ACCENT_PRESETS[0][1]
+    try:
+        material = int(settings.value("appearance/window_material", 0))
+    except (TypeError, ValueError):
+        material = 0
+    if not (0 <= material <= 3):
+        material = 0
+    return mode, QColor(accent).name(), material
 
 
 def _asset_path(name: str) -> Path:
@@ -108,6 +133,7 @@ class SettingsPage(ScrollArea):
         super().__init__(main_window)
         self.setObjectName("settingsPage")
         self._win = main_window
+        self._syncing = False
         self.setWidgetResizable(True)
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
 
@@ -181,6 +207,22 @@ class SettingsPage(ScrollArea):
         self._cards.append(c_tour)
         lay.addWidget(c_tour)
 
+        self._update_worker: UpdateCheckWorker | None = None
+        self.update_btn: PushButton | None = None
+        if UPDATE_CHECK_ENABLED:
+            self.update_btn = PushButton("检查更新", host)
+            self.update_btn.setIcon(FluentIcon.SYNC)
+            self.update_btn.clicked.connect(self._on_check_update)
+            c_update = _SettingRowCard(
+                FluentIcon.UPDATE,
+                "软件更新",
+                f"当前版本 v{APP_VERSION}，点击检查 GitHub Releases 最新版本",
+                self.update_btn,
+                host,
+            )
+            self._cards.append(c_update)
+            lay.addWidget(c_update)
+
         ver_lbl = BodyLabel(APP_NAME, host)
         c_about = _SettingRowCard(
             FluentIcon.INFO,
@@ -197,14 +239,102 @@ class SettingsPage(ScrollArea):
         self.enableTransparentBackground()
 
     def _on_theme_changed(self, idx: int) -> None:
+        if self._syncing:
+            return
         self._win.set_theme_mode(["auto", "dark", "light"][idx] if 0 <= idx <= 2 else "auto")
 
     def _on_accent_changed(self, idx: int) -> None:
+        if self._syncing:
+            return
         if 0 <= idx < len(ACCENT_PRESETS):
             self._win.set_accent_color(ACCENT_PRESETS[idx][1])
 
     def _on_material_changed(self, idx: int) -> None:
+        if self._syncing:
+            return
         self._win.set_window_material(idx)
+
+    def _on_check_update(self) -> None:
+        if not UPDATE_CHECK_ENABLED or self.update_btn is None:
+            return
+        if self._update_worker is not None and self._update_worker.isRunning():
+            return
+        self.update_btn.setEnabled(False)
+        self.update_btn.setText("检查中...")
+        worker = UpdateCheckWorker(APP_VERSION, self)
+        worker.check_finished.connect(self._on_update_checked)
+        worker.check_failed.connect(self._on_update_failed)
+        worker.finished.connect(self._cleanup_update_worker)
+        self._update_worker = worker
+        worker.start()
+
+    def _cleanup_update_worker(self) -> None:
+        if self.update_btn is not None:
+            self.update_btn.setEnabled(True)
+            self.update_btn.setText("检查更新")
+        if self._update_worker is not None:
+            self._update_worker.deleteLater()
+            self._update_worker = None
+
+    def _on_update_checked(self, info: dict) -> None:
+        tag = str(info.get("tag_name") or "")
+        url = str(info.get("html_url") or RELEASES_PAGE_URL)
+        body = str(info.get("body") or "").strip()
+        if info.get("has_update"):
+            detail = f"发现新版本 {tag}（当前版本 v{APP_VERSION}）。"
+            if body:
+                snippet = body[:360] + ("..." if len(body) > 360 else "")
+                detail += f"\n\n更新内容：\n{snippet}"
+            box = MessageBox("发现新版本", detail, self._win)
+            box.yesButton.setText("前往下载")
+            box.cancelButton.setText("稍后再说")
+            if box.exec():
+                QDesktopServices.openUrl(QUrl(url))
+        else:
+            InfoBar.success(
+                title="已是最新版本",
+                content=f"当前版本 v{APP_VERSION} 已是最新（远程最新：{tag}）。",
+                orient=Qt.Horizontal,
+                isClosable=True,
+                position=InfoBarPosition.TOP_RIGHT,
+                duration=3500,
+                parent=self._win,
+            )
+
+    def _on_update_failed(self, message: str) -> None:
+        InfoBar.warning(
+            title="检查更新失败",
+            content=message,
+            orient=Qt.Horizontal,
+            isClosable=True,
+            position=InfoBarPosition.TOP_RIGHT,
+            duration=4500,
+            parent=self._win,
+        )
+
+    def sync_appearance_controls(self, mode: str, accent_hex: str, material_idx: int) -> None:
+        self._syncing = True
+        try:
+            mode_idx = {"auto": 0, "dark": 1, "light": 2}.get(mode, 0)
+            self.theme_combo.blockSignals(True)
+            self.theme_combo.setCurrentIndex(mode_idx)
+            self.theme_combo.blockSignals(False)
+
+            target_hex = QColor(accent_hex).name().lower()
+            accent_idx = 0
+            for idx, (_, preset_hex) in enumerate(ACCENT_PRESETS):
+                if QColor(preset_hex).name().lower() == target_hex:
+                    accent_idx = idx
+                    break
+            self.accent_combo.blockSignals(True)
+            self.accent_combo.setCurrentIndex(accent_idx)
+            self.accent_combo.blockSignals(False)
+
+            self.material_combo.blockSignals(True)
+            self.material_combo.setCurrentIndex(max(0, min(material_idx, 3)))
+            self.material_combo.blockSignals(False)
+        finally:
+            self._syncing = False
 
     def refresh_theme(self) -> None:
         pal = current_palette(qconfig.theme)
@@ -224,13 +354,15 @@ class MainWindow(MSFluentWindow):
         self.setMinimumSize(1300, 760)
         self.setAcceptDrops(True)
 
-        self._theme_mode = "auto"  # 'auto' | 'light' | 'dark'
-        self._material_idx = 0  # 0=Mica, 1=Mica Alt, 2=Acrylic, 3=Solid
+        saved_mode, saved_accent, saved_material = _load_saved_appearance()
+        self._theme_mode = saved_mode  # 'auto' | 'light' | 'dark'
+        self._material_idx = saved_material  # 0=Mica, 1=Mica Alt, 2=Acrylic, 3=Solid
+        set_accent_hex(saved_accent)
         self._counts = [0, 0, 0]
         self._nav_badges: dict[int, InfoBadge] = {}
 
-        # Enable Windows 11 Mica translucency in interactive mode
-        self.set_window_material(0)
+        # Apply saved Windows 11 translucency material in interactive mode
+        self.set_window_material(self._material_idx, persist=False)
 
         # ---- 3 Primary Pages + WinUI 3 Settings Page ----
         self.preview_page = PreviewExportPage(parent=self)
@@ -341,6 +473,7 @@ class MainWindow(MSFluentWindow):
             self._theme_listener.start()
         qconfig.themeChanged.connect(self._apply_theme_to_tree)
 
+        self.settings_page.sync_appearance_controls(self._theme_mode, get_accent_hex(), self._material_idx)
         self._apply_theme_to_tree()
 
         if not self._is_headless() and SpotlightTourOverlay.should_auto_show():
@@ -399,7 +532,7 @@ class MainWindow(MSFluentWindow):
                 parent=self,
             )
 
-    def set_theme_mode(self, mode: str) -> None:
+    def set_theme_mode(self, mode: str, *, persist: bool = True) -> None:
         normalized = mode.strip().lower()
         if normalized == "dark":
             self._theme_mode = "dark"
@@ -413,6 +546,8 @@ class MainWindow(MSFluentWindow):
             self._theme_mode = "auto"
             setTheme(Theme.AUTO)
             combo_idx = 0
+        if persist:
+            _app_settings().setValue("appearance/theme_mode", self._theme_mode)
         self.settings_page.theme_combo.blockSignals(True)
         self.settings_page.theme_combo.setCurrentIndex(combo_idx)
         self.settings_page.theme_combo.blockSignals(False)
@@ -420,14 +555,18 @@ class MainWindow(MSFluentWindow):
         self._apply_theme_to_tree()
         QTimer.singleShot(0, self._apply_theme_to_tree)
 
-    def set_accent_color(self, color_hex: str) -> None:
+    def set_accent_color(self, color_hex: str, *, persist: bool = True) -> None:
         set_accent_hex(color_hex)
+        if persist:
+            _app_settings().setValue("appearance/accent_hex", get_accent_hex())
         setThemeColor(get_accent_hex())
         self._apply_theme_to_tree()
         QTimer.singleShot(0, self._apply_theme_to_tree)
 
-    def set_window_material(self, mode_idx: int) -> None:
-        self._material_idx = int(mode_idx)
+    def set_window_material(self, mode_idx: int, *, persist: bool = True) -> None:
+        self._material_idx = max(0, min(int(mode_idx), 3))
+        if persist:
+            _app_settings().setValue("appearance/window_material", self._material_idx)
         if self._is_headless() or sys.platform != "win32":
             return
         try:
@@ -456,7 +595,7 @@ class MainWindow(MSFluentWindow):
 
     def _apply_theme_to_tree(self) -> None:
         pal = current_palette()
-        self.set_window_material(self._material_idx)
+        self.set_window_material(self._material_idx, persist=False)
         css = root_qss(pal)
         for page in self._pages:
             page.setStyleSheet(css)
@@ -489,6 +628,10 @@ class MainWindow(MSFluentWindow):
         event.acceptProposedAction()
 
     def closeEvent(self, event) -> None:
+        try:
+            qconfig.themeChanged.disconnect(self._apply_theme_to_tree)
+        except Exception:
+            pass
         self.preview_page._stop_prefetch()
         self.msd_page.shutdown_worker()
         if self._theme_listener is not None:
@@ -507,8 +650,11 @@ def _set_windows_app_id() -> None:
 
 
 def create_main_window() -> MainWindow:
+    saved_mode, saved_accent, _ = _load_saved_appearance()
+    set_accent_hex(saved_accent)
     setThemeColor(get_accent_hex())
-    setTheme(Theme.AUTO)
+    theme_map = {"dark": Theme.DARK, "light": Theme.LIGHT, "auto": Theme.AUTO}
+    setTheme(theme_map.get(saved_mode, Theme.AUTO))
     return MainWindow()
 
 
